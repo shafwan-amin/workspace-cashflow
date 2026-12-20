@@ -1,0 +1,849 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  LayoutGrid,
+  ArrowLeftRight,
+  Target,
+  FileStack,
+  Receipt,
+  Archive,
+  ChevronDown,
+  LogOut,
+  Layers,
+} from 'lucide-react';
+import { AppState, BillItem, TemplateItem, Transaction, TransactionType, User } from './types';
+import { SEED_STATE } from './store/seed';
+import {
+  computeAccountBalance,
+  currentMonthISO,
+  todayISO,
+  uid,
+} from './utils/format';
+import { GmailLoginScreen } from './components/GmailLoginScreen';
+import { WorkspaceModal } from './components/WorkspaceModal';
+import { FuturisticPieChart } from './components/FuturisticPieChart';
+import { AccountsPanel } from './components/AccountsPanel';
+import { GoalsPanel } from './components/GoalsPanel';
+import { TransactionsPanel } from './components/TransactionsPanel';
+import { TemplatesPanel } from './components/TemplatesPanel';
+import { BillsPanel } from './components/BillsPanel';
+import { MoveModal } from './components/MoveModal';
+
+const STORAGE_KEY = 'halden_workspace_cashflow_v1';
+
+type TabKey = 'overview' | 'cashflow' | 'goals' | 'templates' | 'bills';
+
+function loadState(): AppState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw) as AppState;
+  } catch {
+    // ignore
+  }
+  return SEED_STATE;
+}
+
+export function App() {
+  const [state, setState] = useState<AppState>(loadState);
+  const [activeTab, setActiveTab] = useState<TabKey>('overview');
+  const [showArchived, setShowArchived] = useState(false);
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [wsModalOpen, setWsModalOpen] = useState(false);
+  const [moveModalOpen, setMoveModalOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // ignore
+    }
+  }, [state]);
+
+  const notify = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
+  };
+
+  // Determine active workspace for logged-in user (auto-resume latest visited)
+  const userWorkspaces = useMemo(() => {
+    if (!state.currentUser) return [];
+    const email = state.currentUser.email.toLowerCase();
+    return state.workspaces.filter((w) =>
+      w.members.some((m) => m.email.toLowerCase() === email)
+    );
+  }, [state.currentUser, state.workspaces]);
+
+  const activeWorkspaceId = useMemo(() => {
+    if (!state.currentUser) return null;
+    const latest = state.latestWorkspaceByEmail[state.currentUser.email.toLowerCase()];
+    if (latest && userWorkspaces.some((w) => w.id === latest)) return latest;
+    return userWorkspaces[0]?.id ?? null;
+  }, [state.currentUser, state.latestWorkspaceByEmail, userWorkspaces]);
+
+  const activeWorkspace = userWorkspaces.find((w) => w.id === activeWorkspaceId) ?? null;
+
+  // Filtered workspace entities
+  const wsAccounts = useMemo(
+    () => state.accounts.filter((a) => a.workspaceId === activeWorkspaceId),
+    [state.accounts, activeWorkspaceId]
+  );
+  const wsTransactions = useMemo(
+    () => state.transactions.filter((t) => t.workspaceId === activeWorkspaceId),
+    [state.transactions, activeWorkspaceId]
+  );
+  const wsGoals = useMemo(
+    () => state.goals.filter((g) => g.workspaceId === activeWorkspaceId),
+    [state.goals, activeWorkspaceId]
+  );
+  const wsTemplates = useMemo(
+    () => state.templates.filter((t) => t.workspaceId === activeWorkspaceId),
+    [state.templates, activeWorkspaceId]
+  );
+  const wsBillGroups = useMemo(
+    () => state.billGroups.filter((b) => b.workspaceId === activeWorkspaceId),
+    [state.billGroups, activeWorkspaceId]
+  );
+
+  // Sync highestReachedMilestone whenever account balances grow
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    let changed = false;
+    const updatedGoals = state.goals.map((g) => {
+      if (g.workspaceId !== activeWorkspaceId || g.archived) return g;
+      const acc = state.accounts.find((a) => a.id === g.accountId);
+      if (!acc) return g;
+      const bal = computeAccountBalance(acc, state.transactions);
+      if (bal > g.highestReachedMilestone) {
+        changed = true;
+        return { ...g, highestReachedMilestone: bal };
+      }
+      return g;
+    });
+    if (changed) {
+      setState((prev) => ({ ...prev, goals: updatedGoals }));
+    }
+  }, [state.transactions, state.accounts, activeWorkspaceId]);
+
+  const handleLogin = (user: User) => {
+    setState((prev) => {
+      const email = user.email.toLowerCase();
+      const hasWs = prev.workspaces.some((w) =>
+        w.members.some((m) => m.email.toLowerCase() === email)
+      );
+      if (hasWs) {
+        return { ...prev, currentUser: user };
+      }
+      // If brand new Gmail user with no workspace yet, auto-create a starter workspace
+      const newWsId = uid('ws');
+      return {
+        ...prev,
+        currentUser: user,
+        latestWorkspaceByEmail: { ...prev.latestWorkspaceByEmail, [email]: newWsId },
+        workspaces: [
+          ...prev.workspaces,
+          {
+            id: newWsId,
+            name: `${user.name.split(' ')[0]}'s Workspace`,
+            code: `WS_00${prev.workspaces.length + 1}`,
+            members: [{ email, name: user.name, invitedAt: new Date().toISOString() }],
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      };
+    });
+  };
+
+  const handleLogout = () => {
+    setState((prev) => ({ ...prev, currentUser: null }));
+    setActiveTab('overview');
+  };
+
+  const handleSelectWorkspace = (wsId: string) => {
+    if (!state.currentUser) return;
+    const email = state.currentUser.email.toLowerCase();
+    setState((prev) => ({
+      ...prev,
+      latestWorkspaceByEmail: { ...prev.latestWorkspaceByEmail, [email]: wsId },
+    }));
+    setSelectedAccountId(null);
+    notify('Workspace switched & saved as latest visit');
+  };
+
+  const handleCreateWorkspace = (name: string) => {
+    if (!state.currentUser) return;
+    const email = state.currentUser.email.toLowerCase();
+    const newId = uid('ws');
+    setState((prev) => ({
+      ...prev,
+      latestWorkspaceByEmail: { ...prev.latestWorkspaceByEmail, [email]: newId },
+      workspaces: [
+        ...prev.workspaces,
+        {
+          id: newId,
+          name,
+          code: `WS_${String(prev.workspaces.length + 1).padStart(3, '0')}`,
+          members: [{ email, name: state.currentUser!.name, invitedAt: new Date().toISOString() }],
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    }));
+    notify(`Workspace "${name}" dibuat`);
+  };
+
+  const handleInviteMember = (workspaceId: string, name: string, email: string) => {
+    setState((prev) => ({
+      ...prev,
+      workspaces: prev.workspaces.map((w) => {
+        if (w.id !== workspaceId) return w;
+        if (w.members.some((m) => m.email.toLowerCase() === email.toLowerCase())) return w;
+        return {
+          ...w,
+          members: [...w.members, { email, name, invitedAt: new Date().toISOString() }],
+        };
+      }),
+    }));
+    notify(`${name} (${email}) diundang ke workspace`);
+  };
+
+  if (!state.currentUser) {
+    return <GmailLoginScreen onLogin={handleLogin} />;
+  }
+
+  const actorName = state.currentUser.name;
+
+  // --- Handlers ---
+  const handleAddAccount = (data: {
+    name: string;
+    bank: string;
+    initialBalance: number;
+    accentColor: string;
+    adminFeeEnabled: boolean;
+    adminFeeAmount: number;
+    adminFeeDay: number;
+  }) => {
+    if (!activeWorkspaceId) return;
+    const newAcc = {
+      id: uid('acc'),
+      workspaceId: activeWorkspaceId,
+      name: data.name,
+      bank: data.bank,
+      initialBalance: data.initialBalance,
+      accentColor: data.accentColor,
+      adminFee: {
+        enabled: data.adminFeeEnabled,
+        amount: data.adminFeeAmount,
+        dayOfMonth: data.adminFeeDay,
+      },
+      archived: false,
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({ ...prev, accounts: [...prev.accounts, newAcc] }));
+    notify(`Rekening "${data.name}" ditambahkan`);
+  };
+
+  const handleRunAdminFees = () => {
+    if (!activeWorkspaceId) return;
+    const curMonth = currentMonthISO();
+    const todayDay = new Date().getDate();
+    const newTxs: Transaction[] = [];
+    const updatedAccounts = state.accounts.map((acc) => {
+      if (
+        acc.workspaceId !== activeWorkspaceId ||
+        acc.archived ||
+        !acc.adminFee.enabled ||
+        acc.adminFee.amount <= 0 ||
+        acc.adminFee.lastGeneratedMonth === curMonth
+      ) {
+        return acc;
+      }
+      // Generate admin fee OUT transaction for current month
+      const dayStr = String(Math.min(28, acc.adminFee.dayOfMonth)).padStart(2, '0');
+      const nowIso = new Date().toISOString();
+      newTxs.push({
+        id: uid('tx'),
+        workspaceId: activeWorkspaceId,
+        accountId: acc.id,
+        parentId: null,
+        title: `Biaya Admin Bulanan — ${acc.name}`,
+        type: 'out',
+        amount: acc.adminFee.amount,
+        checklistEnabled: false,
+        status: 'done',
+        month: curMonth,
+        date: `${curMonth}-${dayStr}`,
+        isAdminFee: true,
+        archived: false,
+        logs: [{ id: uid('log'), action: 'created (auto admin fee)', by: actorName, at: nowIso }],
+        createdAt: nowIso,
+      });
+      return {
+        ...acc,
+        adminFee: { ...acc.adminFee, lastGeneratedMonth: curMonth },
+      };
+    });
+
+    if (newTxs.length === 0) {
+      notify(`Semua biaya admin bulan ${curMonth} sudah tersinkronisasi (hari ini tgl ${todayDay})`);
+      return;
+    }
+
+    setState((prev) => ({
+      ...prev,
+      accounts: updatedAccounts,
+      transactions: [...prev.transactions, ...newTxs],
+    }));
+    notify(`${newTxs.length} transaksi biaya admin otomatis dibuat`);
+  };
+
+  const handleMove = (data: {
+    fromAccountId: string;
+    toAccountId: string;
+    amount: number;
+    title: string;
+    date: string;
+  }) => {
+    if (!activeWorkspaceId) return;
+    const fromAcc = wsAccounts.find((a) => a.id === data.fromAccountId);
+    const toAcc = wsAccounts.find((a) => a.id === data.toAccountId);
+    if (!fromAcc || !toAcc) return;
+
+    const pairId = uid('move');
+    const nowIso = new Date().toISOString();
+    const month = data.date.slice(0, 7);
+
+    const outTx: Transaction = {
+      id: uid('tx'),
+      workspaceId: activeWorkspaceId,
+      accountId: fromAcc.id,
+      parentId: null,
+      title: `${data.title} → ${toAcc.name}`,
+      type: 'out',
+      amount: data.amount,
+      checklistEnabled: false,
+      status: 'done',
+      month,
+      date: data.date,
+      movePairId: pairId,
+      moveTargetAccountId: toAcc.id,
+      archived: false,
+      logs: [{ id: uid('log'), action: 'created (move out)', by: actorName, at: nowIso }],
+      createdAt: nowIso,
+    };
+
+    const inTx: Transaction = {
+      id: uid('tx'),
+      workspaceId: activeWorkspaceId,
+      accountId: toAcc.id,
+      parentId: null,
+      title: `${data.title} ← ${fromAcc.name}`,
+      type: 'in',
+      amount: data.amount,
+      checklistEnabled: false,
+      status: 'done',
+      month,
+      date: data.date,
+      movePairId: pairId,
+      moveTargetAccountId: fromAcc.id,
+      archived: false,
+      logs: [{ id: uid('log'), action: 'created (move in)', by: actorName, at: nowIso }],
+      createdAt: nowIso,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      transactions: [...prev.transactions, outTx, inTx],
+    }));
+    notify(`Move berhasil: OUT di ${fromAcc.name} & IN di ${toAcc.name}`);
+  };
+
+  const handleAddTransaction = (data: {
+    accountId: string;
+    parentId: string | null;
+    title: string;
+    type: TransactionType;
+    amount: number;
+    notes?: string;
+    checklistEnabled: boolean;
+    month: string;
+    date: string | null;
+  }) => {
+    if (!activeWorkspaceId) return;
+    const nowIso = new Date().toISOString();
+    const tx: Transaction = {
+      id: uid('tx'),
+      workspaceId: activeWorkspaceId,
+      accountId: data.accountId,
+      parentId: data.parentId,
+      title: data.title,
+      type: data.type,
+      amount: data.amount,
+      notes: data.notes,
+      checklistEnabled: data.checklistEnabled,
+      status: data.checklistEnabled ? 'draft' : 'done',
+      month: data.month,
+      date: data.checklistEnabled ? null : data.date,
+      archived: false,
+      logs: [{ id: uid('log'), action: 'created', by: actorName, at: nowIso }],
+      createdAt: nowIso,
+    };
+    setState((prev) => ({ ...prev, transactions: [...prev.transactions, tx] }));
+    notify(`Transaksi "${data.title}" disimpan`);
+  };
+
+  const handleAddBillTransactions = (
+    accountId: string,
+    parentId: string | null,
+    billGroupId: string,
+    items: BillItem[],
+    checklistEnabled: boolean,
+    month: string,
+    date: string | null
+  ) => {
+    if (!activeWorkspaceId) return;
+    const nowIso = new Date().toISOString();
+    const created: Transaction[] = items.map((item) => ({
+      id: uid('tx'),
+      workspaceId: activeWorkspaceId,
+      accountId,
+      parentId,
+      title: item.title,
+      type: 'out',
+      amount: item.amount,
+      checklistEnabled,
+      status: checklistEnabled ? 'draft' : 'done',
+      month,
+      date: checklistEnabled ? null : date,
+      billGroupId,
+      billItemId: item.id,
+      archived: false,
+      logs: [{ id: uid('log'), action: 'created (from tagihan)', by: actorName, at: nowIso }],
+      createdAt: nowIso,
+    }));
+    setState((prev) => ({ ...prev, transactions: [...prev.transactions, ...created] }));
+    notify(`${created.length} transaksi tagihan otomatis dibuat`);
+  };
+
+  const handleUpdateTransaction = (
+    id: string,
+    patch: { title: string; amount: number; notes?: string; checklistEnabled: boolean }
+  ) => {
+    const nowIso = new Date().toISOString();
+    setState((prev) => ({
+      ...prev,
+      transactions: prev.transactions.map((t) => {
+        if (t.id !== id) return t;
+        return {
+          ...t,
+          title: patch.title,
+          amount: patch.amount,
+          notes: patch.notes,
+          checklistEnabled: patch.checklistEnabled,
+          status: patch.checklistEnabled ? t.status : 'done',
+          date: patch.checklistEnabled && t.status === 'draft' ? null : t.date ?? todayISO(),
+          logs: [...t.logs, { id: uid('log'), action: 'updated', by: actorName, at: nowIso }],
+        };
+      }),
+    }));
+    notify('Transaksi diperbarui');
+  };
+
+  const handleToggleChecklist = (id: string) => {
+    const nowIso = new Date().toISOString();
+    setState((prev) => ({
+      ...prev,
+      transactions: prev.transactions.map((t) => {
+        if (t.id !== id) return t;
+        const nextStatus = t.status === 'done' ? 'draft' : 'done';
+        return {
+          ...t,
+          status: nextStatus,
+          date: nextStatus === 'done' ? todayISO() : null,
+          logs: [
+            ...t.logs,
+            {
+              id: uid('log'),
+              action: nextStatus === 'done' ? 'marked as done' : 'marked as draft',
+              by: actorName,
+              at: nowIso,
+            },
+          ],
+        };
+      }),
+    }));
+  };
+
+  const handleArchiveTransaction = (id: string, archived: boolean) => {
+    const nowIso = new Date().toISOString();
+    setState((prev) => ({
+      ...prev,
+      transactions: prev.transactions.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              archived,
+              logs: [
+                ...t.logs,
+                {
+                  id: uid('log'),
+                  action: archived ? 'archived' : 'restored',
+                  by: actorName,
+                  at: nowIso,
+                },
+              ],
+            }
+          : t
+      ),
+    }));
+  };
+
+  const handleDeleteTransaction = (id: string) => {
+    // Also delete nested descendants
+    setState((prev) => {
+      const toDelete = new Set<string>([id]);
+      let added = true;
+      while (added) {
+        added = false;
+        for (const t of prev.transactions) {
+          if (t.parentId && toDelete.has(t.parentId) && !toDelete.has(t.id)) {
+            toDelete.add(t.id);
+            added = true;
+          }
+        }
+      }
+      return {
+        ...prev,
+        transactions: prev.transactions.filter((t) => !toDelete.has(t.id)),
+      };
+    });
+    notify('Transaksi dihapus permanen');
+  };
+
+  const handleApplyTemplate = (
+    accountId: string,
+    parentId: string | null,
+    items: TemplateItem[]
+  ) => {
+    if (!activeWorkspaceId) return;
+    const nowIso = new Date().toISOString();
+    const curMonth = currentMonthISO();
+    const today = todayISO();
+    const generated: Transaction[] = [];
+
+    const walk = (list: TemplateItem[], pId: string | null) => {
+      for (const item of list) {
+        const newId = uid('tx');
+        generated.push({
+          id: newId,
+          workspaceId: activeWorkspaceId,
+          accountId,
+          parentId: pId,
+          title: item.title,
+          type: item.type,
+          amount: item.amount,
+          checklistEnabled: item.checklistEnabled,
+          status: item.checklistEnabled ? 'draft' : 'done',
+          month: curMonth,
+          date: item.checklistEnabled ? null : today,
+          archived: false,
+          logs: [{ id: uid('log'), action: 'created (from template)', by: actorName, at: nowIso }],
+          createdAt: nowIso,
+        });
+        if (item.children && item.children.length > 0) {
+          walk(item.children, newId);
+        }
+      }
+    };
+
+    walk(items, parentId);
+    setState((prev) => ({ ...prev, transactions: [...prev.transactions, ...generated] }));
+    setSelectedAccountId(accountId);
+    setActiveTab('cashflow');
+    notify(`${generated.length} transaksi dari template berhasil di-apply`);
+  };
+
+  // Pie Chart Data
+  const pieSlices = wsAccounts
+    .filter((a) => !a.archived)
+    .map((a) => ({
+      id: a.id,
+      label: a.name,
+      bank: a.bank,
+      value: computeAccountBalance(a, wsTransactions),
+      color: a.accentColor,
+    }));
+
+  const navItems: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
+    { key: 'overview', label: 'Overview', icon: <LayoutGrid className="w-4 h-4" /> },
+    { key: 'cashflow', label: 'Cashflow', icon: <ArrowLeftRight className="w-4 h-4" /> },
+    { key: 'goals', label: 'Goals', icon: <Target className="w-4 h-4" /> },
+    { key: 'templates', label: 'Templates', icon: <FileStack className="w-4 h-4" /> },
+    { key: 'bills', label: 'Tagihan', icon: <Receipt className="w-4 h-4" /> },
+  ];
+
+  return (
+    <div className="min-h-screen bg-[#FAFAFA] text-[#0A0A0A] pb-24 md:pb-12">
+      {/* Top Architectural Header (Mobile-first compact -> Desktop spacious) */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#E5E5E5]">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-7 h-7 bg-[#0A0A0A] text-white flex items-center justify-center shrink-0">
+              <Layers className="w-3.5 h-3.5" />
+            </div>
+            <button
+              onClick={() => setWsModalOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 border border-[#E5E5E5] hover:border-[#0A0A0A] bg-[#FAFAFA] text-left min-w-0 cursor-pointer"
+            >
+              <span className="text-xs sm:text-sm font-medium truncate max-w-[130px] sm:max-w-[200px]">
+                {activeWorkspace?.name ?? 'Workspace'}
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 text-[#737373] shrink-0" />
+            </button>
+          </div>
+
+          {/* Desktop Navigation */}
+          <nav className="hidden md:flex items-center gap-1">
+            {navItems.map((n) => (
+              <button
+                key={n.key}
+                onClick={() => setActiveTab(n.key)}
+                className={`px-3 py-1.5 text-xs font-mono-tech uppercase transition-colors cursor-pointer ${
+                  activeTab === n.key
+                    ? 'bg-[#0A0A0A] text-white'
+                    : 'text-[#737373] hover:text-[#0A0A0A]'
+                }`}
+              >
+                {n.label}
+              </button>
+            ))}
+          </nav>
+
+          {/* Right Utilities */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => setShowArchived((v) => !v)}
+              title="Toggle Archived View"
+              className={`px-2.5 py-1.5 text-[11px] font-mono-tech uppercase border flex items-center gap-1 cursor-pointer ${
+                showArchived
+                  ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
+                  : 'border-[#E5E5E5] bg-white text-[#737373] hover:text-[#0A0A0A]'
+              }`}
+            >
+              <Archive className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{showArchived ? 'Archive ON' : 'Archive'}</span>
+            </button>
+
+            <button
+              onClick={handleLogout}
+              title={`Logout (${state.currentUser.email})`}
+              className="p-2 border border-[#E5E5E5] bg-white text-[#737373] hover:text-[#0A0A0A] cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Container */}
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8 space-y-6 sm:space-y-8">
+        {activeTab === 'overview' && (
+          <>
+            <FuturisticPieChart
+              slices={pieSlices}
+              onSelectAccount={(accId) => {
+                setSelectedAccountId(accId);
+                setActiveTab('cashflow');
+              }}
+            />
+            <AccountsPanel
+              accounts={wsAccounts}
+              transactions={wsTransactions}
+              showArchived={showArchived}
+              onAddAccount={handleAddAccount}
+              onArchiveAccount={(id, archived) =>
+                setState((p) => ({
+                  ...p,
+                  accounts: p.accounts.map((a) => (a.id === id ? { ...a, archived } : a)),
+                }))
+              }
+              onDeleteAccount={(id) =>
+                setState((p) => ({
+                  ...p,
+                  accounts: p.accounts.filter((a) => a.id !== id),
+                  transactions: p.transactions.filter((t) => t.accountId !== id),
+                  goals: p.goals.filter((g) => g.accountId !== id),
+                }))
+              }
+              onSelectAccount={(id) => {
+                setSelectedAccountId(id);
+                setActiveTab('cashflow');
+              }}
+              onOpenMove={() => setMoveModalOpen(true)}
+              onRunAdminFees={handleRunAdminFees}
+            />
+          </>
+        )}
+
+        {activeTab === 'cashflow' && (
+          <TransactionsPanel
+            accounts={wsAccounts}
+            selectedAccountId={selectedAccountId}
+            onSelectAccount={setSelectedAccountId}
+            transactions={wsTransactions}
+            billGroups={wsBillGroups}
+            showArchived={showArchived}
+            onAddTransaction={handleAddTransaction}
+            onAddBillTransactions={handleAddBillTransactions}
+            onUpdateTransaction={handleUpdateTransaction}
+            onToggleChecklist={handleToggleChecklist}
+            onArchiveTransaction={handleArchiveTransaction}
+            onDeleteTransaction={handleDeleteTransaction}
+            onOpenMove={() => setMoveModalOpen(true)}
+          />
+        )}
+
+        {activeTab === 'goals' && (
+          <GoalsPanel
+            accounts={wsAccounts}
+            goals={wsGoals}
+            transactions={wsTransactions}
+            showArchived={showArchived}
+            onAddGoal={(data) => {
+              if (!activeWorkspaceId) return;
+              const acc = wsAccounts.find((a) => a.id === data.accountId);
+              const curBal = acc ? computeAccountBalance(acc, wsTransactions) : 0;
+              setState((p) => ({
+                ...p,
+                goals: [
+                  ...p.goals,
+                  {
+                    id: uid('goal'),
+                    workspaceId: activeWorkspaceId,
+                    accountId: data.accountId,
+                    title: data.title,
+                    targetAmount: data.targetAmount,
+                    monthlyIncrementOverride: data.monthlyIncrementOverride,
+                    highestReachedMilestone: curBal,
+                    archived: false,
+                    createdAt: new Date().toISOString(),
+                  },
+                ],
+              }));
+              notify(`Goal "${data.title}" ditambahkan`);
+            }}
+            onArchiveGoal={(id, archived) =>
+              setState((p) => ({
+                ...p,
+                goals: p.goals.map((g) => (g.id === id ? { ...g, archived } : g)),
+              }))
+            }
+            onDeleteGoal={(id) =>
+              setState((p) => ({ ...p, goals: p.goals.filter((g) => g.id !== id) }))
+            }
+          />
+        )}
+
+        {activeTab === 'templates' && (
+          <TemplatesPanel
+            templates={wsTemplates}
+            accounts={wsAccounts}
+            transactions={wsTransactions}
+            onAddTemplate={(name, description, items) => {
+              if (!activeWorkspaceId) return;
+              setState((p) => ({
+                ...p,
+                templates: [
+                  ...p.templates,
+                  {
+                    id: uid('tpl'),
+                    workspaceId: activeWorkspaceId,
+                    name,
+                    description,
+                    items,
+                    createdAt: new Date().toISOString(),
+                  },
+                ],
+              }));
+              notify(`Template "${name}" dibuat`);
+            }}
+            onDeleteTemplate={(id) =>
+              setState((p) => ({ ...p, templates: p.templates.filter((t) => t.id !== id) }))
+            }
+            onApplyTemplate={handleApplyTemplate}
+          />
+        )}
+
+        {activeTab === 'bills' && (
+          <BillsPanel
+            billGroups={wsBillGroups}
+            onAddBillGroup={(title, items) => {
+              if (!activeWorkspaceId) return;
+              setState((p) => ({
+                ...p,
+                billGroups: [
+                  ...p.billGroups,
+                  {
+                    id: uid('bill'),
+                    workspaceId: activeWorkspaceId,
+                    title,
+                    items,
+                    createdAt: new Date().toISOString(),
+                  },
+                ],
+              }));
+              notify(`Grup tagihan "${title}" dibuat`);
+            }}
+            onDeleteBillGroup={(id) =>
+              setState((p) => ({ ...p, billGroups: p.billGroups.filter((b) => b.id !== id) }))
+            }
+          />
+        )}
+      </main>
+
+      {/* Mobile-First Bottom Sticky Navigation */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E5E5E5] grid grid-cols-5">
+        {navItems.map((n) => {
+          const active = activeTab === n.key;
+          return (
+            <button
+              key={n.key}
+              onClick={() => setActiveTab(n.key)}
+              className={`py-2.5 flex flex-col items-center justify-center gap-1 cursor-pointer ${
+                active ? 'text-[#0A0A0A] font-semibold' : 'text-[#A3A3A3]'
+              }`}
+            >
+              {n.icon}
+              <span className="font-mono-tech text-[9px] uppercase tracking-tight">{n.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Modals */}
+      <WorkspaceModal
+        open={wsModalOpen}
+        onClose={() => setWsModalOpen(false)}
+        workspaces={userWorkspaces}
+        activeWorkspaceId={activeWorkspaceId}
+        onSelectWorkspace={handleSelectWorkspace}
+        onCreateWorkspace={handleCreateWorkspace}
+        onInviteMember={handleInviteMember}
+      />
+
+      <MoveModal
+        open={moveModalOpen}
+        onClose={() => setMoveModalOpen(false)}
+        accounts={wsAccounts}
+        onMove={handleMove}
+      />
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-20 md:bottom-6 right-4 left-4 md:left-auto z-50 bg-[#0A0A0A] text-white px-4 py-3 text-xs font-mono-tech border border-white/15 shadow-lg">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

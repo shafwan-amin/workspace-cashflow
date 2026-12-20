@@ -1,0 +1,140 @@
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  avatarInitials: string;
+}
+
+export interface WorkspaceMember {
+  email: string;
+  name: string;
+  invitedAt: string;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  code: string;
+  members: WorkspaceMember[];
+  createdAt: string;
+}
+
+export interface AdminFeeConfig {
+  enabled: boolean;
+  amount: number;
+  dayOfMonth: number; // 1 - 28
+  lastGeneratedMonth?: string; // YYYY-MM
+}
+
+export interface Account {
+  id: string;
+  workspaceId: string;
+  name: string;
+  bank: string;
+  initialBalance: number;
+  accentColor: string;
+  adminFee: AdminFeeConfig;
+  archived: boolean;
+  createdAt: string;
+}
+
+export type TransactionType = 'in' | 'out';
+export type TransactionStatus = 'draft' | 'done';
+
+export interface TransactionLog {
+  id: string;
+  action: string; // e.g., "created", "updated", "marked as done", "marked as draft", "archived", "restored"
+  by: string;
+  at: string; // ISO string
+}
+
+export interface Transaction {
+  id: string;
+  workspaceId: string;
+  accountId: string;
+  parentId: string | null; // null = top-level, otherwise nested inside parent transaction
+  title: string;
+  type: TransactionType;
+  amount: number;
+  notes?: string;
+  // Checklist feature (optional, default false)
+  checklistEnabled: boolean;
+  status: TransactionStatus; // if checklistEnabled is false, always 'done'
+  month: string; // YYYY-MM (always present; primary time field when checklistEnabled && draft)
+  date: string | null; // YYYY-MM-DD (null when checklistEnabled && draft; set when checked/done)
+  // Links
+  movePairId?: string;
+  moveTargetAccountId?: string;
+  billGroupId?: string;
+  billItemId?: string;
+  isAdminFee?: boolean;
+  archived: boolean;
+  logs: TransactionLog[];
+  createdAt: string;
+}
+
+export interface Goal {
+  id: string;
+  workspaceId: string;
+  accountId: string;
+  title: string;
+  targetAmount: number;
+  /** Optional manual monthly increment; if omitted, auto-computed from historical net inflow */
+  monthlyIncrementOverride?: number;
+  /** Highest milestone target previously reached (used to detect step-back) */
+  highestReachedMilestone: number;
+  archived: boolean;
+  createdAt: string;
+}
+
+export interface ComputedMilestone {
+  level: number;
+  targetAmount: number;
+  monthLabel: string; // e.g. "Jan 2027"
+  status: 'completed' | 'current' | 'stepback' | 'locked';
+}
+
+export interface TemplateItem {
+  id: string;
+  title: string;
+  type: TransactionType;
+  amount: number;
+  checklistEnabled: boolean;
+  children?: TemplateItem[];
+}
+
+export interface TransactionTemplate {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description?: string;
+  items: TemplateItem[];
+  createdAt: string;
+}
+
+export interface BillItem {
+  id: string;
+  title: string;
+  amount: number;
+  dueDay: number; // 1 - 31
+}
+
+export interface BillGroup {
+  id: string;
+  workspaceId: string;
+  title: string;
+  items: BillItem[];
+  createdAt: string;
+}
+
+export interface AppState {
+  currentUser: User | null;
+  /** Maps user email -> latest visited workspaceId */
+  latestWorkspaceByEmail: Record<string, string>;
+  workspaces: Workspace[];
+  accounts: Account[];
+  transactions: Transaction[];
+  goals: Goal[];
+  templates: TransactionTemplate[];
+  billGroups: BillGroup[];
+}

@@ -1,0 +1,346 @@
+import React, { useState } from 'react';
+import {
+  Plus,
+  Archive,
+  Trash2,
+  RotateCcw,
+  CalendarClock,
+  ArrowRightLeft,
+  ChevronRight,
+  X,
+} from 'lucide-react';
+import { Account, Transaction } from '../types';
+import { computeAccountBalance, formatIDR } from '../utils/format';
+
+interface Props {
+  accounts: Account[];
+  transactions: Transaction[];
+  showArchived: boolean;
+  onAddAccount: (data: {
+    name: string;
+    bank: string;
+    initialBalance: number;
+    accentColor: string;
+    adminFeeEnabled: boolean;
+    adminFeeAmount: number;
+    adminFeeDay: number;
+  }) => void;
+  onArchiveAccount: (id: string, archived: boolean) => void;
+  onDeleteAccount: (id: string) => void;
+  onSelectAccount: (id: string) => void;
+  onOpenMove: () => void;
+  onRunAdminFees: () => void;
+}
+
+const ACCENT_COLORS = ['#0A0A0A', '#2563EB', '#10B981', '#6366F1', '#D97706', '#E11D48'];
+
+export const AccountsPanel: React.FC<Props> = ({
+  accounts,
+  transactions,
+  showArchived,
+  onAddAccount,
+  onArchiveAccount,
+  onDeleteAccount,
+  onSelectAccount,
+  onOpenMove,
+  onRunAdminFees,
+}) => {
+  const [modalOpen, setModalOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [bank, setBank] = useState('');
+  const [initialBalance, setInitialBalance] = useState('');
+  const [accentColor, setAccentColor] = useState(ACCENT_COLORS[0]);
+  const [adminFeeEnabled, setAdminFeeEnabled] = useState(false);
+  const [adminFeeAmount, setAdminFeeAmount] = useState('15000');
+  const [adminFeeDay, setAdminFeeDay] = useState('25');
+
+  const visibleAccounts = accounts.filter((a) => a.archived === showArchived);
+  const hasAdminFeeAccounts = accounts.some((a) => !a.archived && a.adminFee.enabled);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    onAddAccount({
+      name: name.trim(),
+      bank: bank.trim() || 'Bank',
+      initialBalance: Number(initialBalance) || 0,
+      accentColor,
+      adminFeeEnabled,
+      adminFeeAmount: Number(adminFeeAmount) || 0,
+      adminFeeDay: Math.min(28, Math.max(1, Number(adminFeeDay) || 1)),
+    });
+    setName('');
+    setBank('');
+    setInitialBalance('');
+    setAdminFeeEnabled(false);
+    setModalOpen(false);
+  };
+
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <p className="font-mono-tech text-[10px] uppercase tracking-[0.2em] text-[#737373]">
+            02 // ACCOUNTS LEDGER
+          </p>
+          <h2 className="text-lg font-medium tracking-tight">
+            {showArchived ? 'Rekening Diarsipkan' : 'Daftar Rekening'}
+          </h2>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {!showArchived && hasAdminFeeAccounts && (
+            <button
+              onClick={onRunAdminFees}
+              className="flex-1 sm:flex-none px-3 py-2.5 text-xs font-mono-tech uppercase border border-[#E5E5E5] bg-white hover:border-[#0A0A0A] flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <CalendarClock className="w-3.5 h-3.5" />
+              <span>Sync Admin Fee</span>
+            </button>
+          )}
+          {!showArchived && visibleAccounts.length >= 2 && (
+            <button
+              onClick={onOpenMove}
+              className="flex-1 sm:flex-none px-3 py-2.5 text-xs font-mono-tech uppercase border border-[#0A0A0A] bg-white hover:bg-[#0A0A0A] hover:text-white transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <ArrowRightLeft className="w-3.5 h-3.5" />
+              <span>Move</span>
+            </button>
+          )}
+          {!showArchived && (
+            <button
+              onClick={() => setModalOpen(true)}
+              className="w-full sm:w-auto px-4 py-2.5 text-xs font-mono-tech uppercase bg-[#0A0A0A] text-white hover:bg-neutral-800 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Tambah Rekening</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {visibleAccounts.length === 0 ? (
+        <div className="border border-dashed border-[#D4D4D4] bg-white p-8 text-center">
+          <p className="text-sm text-[#737373]">
+            {showArchived ? 'Tidak ada rekening yang diarsipkan.' : 'Belum ada rekening. Tambahkan rekening pertama Anda.'}
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {visibleAccounts.map((acc) => {
+            const balance = computeAccountBalance(acc, transactions);
+            const txCount = transactions.filter(
+              (t) => t.accountId === acc.id && t.parentId === null && !t.archived
+            ).length;
+
+            return (
+              <div
+                key={acc.id}
+                className="bg-white border border-[#E5E5E5] hover:border-[#0A0A0A] transition-colors p-4 sm:p-5 flex flex-col justify-between gap-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 mb-1">
+                      <span
+                        className="w-2.5 h-2.5 shrink-0"
+                        style={{ backgroundColor: acc.accentColor }}
+                      />
+                      <span className="font-mono-tech text-[10px] uppercase tracking-wider text-[#737373] truncate">
+                        {acc.bank}
+                      </span>
+                    </div>
+                    <h3 className="text-base font-medium truncate">{acc.name}</h3>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      onClick={() => onArchiveAccount(acc.id, !acc.archived)}
+                      title={acc.archived ? 'Restore' : 'Archive'}
+                      className="p-2 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
+                    >
+                      {acc.archived ? (
+                        <RotateCcw className="w-4 h-4" />
+                      ) : (
+                        <Archive className="w-4 h-4" />
+                      )}
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (confirm(`Hapus permanen rekening "${acc.name}" beserta transaksinya?`)) {
+                          onDeleteAccount(acc.id);
+                        }
+                      }}
+                      title="Permanent Delete"
+                      className="p-2 text-[#737373] hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="font-mono-tech text-xl sm:text-2xl font-semibold tracking-tight">
+                    {formatIDR(balance)}
+                  </div>
+                  {acc.adminFee.enabled && (
+                    <div className="mt-1.5 inline-flex items-center gap-1.5 font-mono-tech text-[10px] text-[#737373] bg-[#FAFAFA] border border-[#E5E5E5] px-2 py-0.5">
+                      <CalendarClock className="w-3 h-3" />
+                      <span>
+                        AUTO ADMIN: {formatIDR(acc.adminFee.amount)} / TGL {acc.adminFee.dayOfMonth}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {!acc.archived && (
+                  <button
+                    onClick={() => onSelectAccount(acc.id)}
+                    className="w-full pt-3 border-t border-[#E5E5E5] flex items-center justify-between text-xs font-mono-tech uppercase text-[#0A0A0A] hover:opacity-70 cursor-pointer"
+                  >
+                    <span>{txCount} TOP-LEVEL TRANSAKSI</span>
+                    <span className="flex items-center gap-1">
+                      BUKA CASHFLOW <ChevronRight className="w-3.5 h-3.5" />
+                    </span>
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Add Account Modal (Mobile Bottom Sheet -> Desktop Dialog) */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-md max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
+              <div>
+                <p className="font-mono-tech text-[10px] uppercase tracking-widest text-[#737373]">
+                  NEW ACCOUNT
+                </p>
+                <h3 className="text-base font-medium">Tambah Rekening</h3>
+              </div>
+              <button onClick={() => setModalOpen(false)} className="p-2 hover:bg-neutral-100 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="p-5 space-y-4">
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                  Nama Rekening
+                </label>
+                <input
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="mis. BCA Utama, Jago Tabungan"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] focus:border-[#0A0A0A] focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                    Bank / Institusi
+                  </label>
+                  <input
+                    value={bank}
+                    onChange={(e) => setBank(e.target.value)}
+                    placeholder="mis. BCA, Mandiri"
+                    className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] focus:border-[#0A0A0A] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                    Saldo Awal (Rp)
+                  </label>
+                  <input
+                    type="number"
+                    value={initialBalance}
+                    onChange={(e) => setInitialBalance(e.target.value)}
+                    placeholder="0"
+                    className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] focus:border-[#0A0A0A] focus:outline-none font-mono-tech"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1.5">
+                  Warna Aksen Chart
+                </label>
+                <div className="flex items-center gap-2">
+                  {ACCENT_COLORS.map((c) => (
+                    <button
+                      type="button"
+                      key={c}
+                      onClick={() => setAccentColor(c)}
+                      className={`w-8 h-8 border-2 cursor-pointer ${
+                        accentColor === c ? 'border-[#0A0A0A] scale-105' : 'border-transparent'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {/* Admin Fee Section */}
+              <div className="p-3.5 border border-[#E5E5E5] bg-[#FAFAFA] space-y-3">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <div>
+                    <span className="text-sm font-medium block">Biaya Admin Otomatis</span>
+                    <span className="text-xs text-[#737373]">
+                      Otomatis buat transaksi OUT setiap tanggal tertentu
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={adminFeeEnabled}
+                    onChange={(e) => setAdminFeeEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-[#0A0A0A]"
+                  />
+                </label>
+
+                {adminFeeEnabled && (
+                  <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#E5E5E5]">
+                    <div>
+                      <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                        Nominal (Rp)
+                      </label>
+                      <input
+                        type="number"
+                        value={adminFeeAmount}
+                        onChange={(e) => setAdminFeeAmount(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-[#E5E5E5] bg-white font-mono-tech"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                        Tanggal (1-28)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={28}
+                        value={adminFeeDay}
+                        onChange={(e) => setAdminFeeDay(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-[#E5E5E5] bg-white font-mono-tech"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-3 bg-[#0A0A0A] text-white text-sm font-medium hover:bg-neutral-800 cursor-pointer"
+              >
+                Simpan Rekening
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};
