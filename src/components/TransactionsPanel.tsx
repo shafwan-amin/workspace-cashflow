@@ -16,6 +16,7 @@ import {
   Search,
   X,
   ArrowRightLeft,
+  ListChecks,
 } from 'lucide-react';
 import { Account, BillGroup, BillItem, Transaction, TransactionType } from '../types';
 import {
@@ -34,6 +35,8 @@ interface Props {
   transactions: Transaction[];
   billGroups: BillGroup[];
   showArchived: boolean;
+  checklistLevels: Record<string, boolean>;
+  onToggleLevelChecklist: (levelKey: string) => void;
   onAddTransaction: (data: {
     accountId: string;
     parentId: string | null;
@@ -56,11 +59,13 @@ interface Props {
   ) => void;
   onUpdateTransaction: (
     id: string,
-    patch: { title: string; amount: number; notes?: string; checklistEnabled: boolean }
+    patch: { title: string; type: TransactionType; amount: number; notes?: string }
   ) => void;
   onToggleChecklist: (id: string) => void;
   onArchiveTransaction: (id: string, archived: boolean) => void;
   onDeleteTransaction: (id: string) => void;
+  onBulkArchiveTransactions: (ids: string[], archived: boolean) => void;
+  onBulkDeleteTransactions: (ids: string[]) => void;
   onOpenMove: () => void;
 }
 
@@ -71,12 +76,16 @@ export const TransactionsPanel: React.FC<Props> = ({
   transactions,
   billGroups,
   showArchived,
+  checklistLevels,
+  onToggleLevelChecklist,
   onAddTransaction,
   onAddBillTransactions,
   onUpdateTransaction,
   onToggleChecklist,
   onArchiveTransaction,
   onDeleteTransaction,
+  onBulkArchiveTransactions,
+  onBulkDeleteTransactions,
   onOpenMove,
 }) => {
   const activeAccounts = accounts.filter((a) => !a.archived);
@@ -90,7 +99,19 @@ export const TransactionsPanel: React.FC<Props> = ({
   // Folder navigation state (null = Root level)
   const [currentParentId, setCurrentParentId] = useState<string | null>(null);
 
-  // Reset folder when switching accounts
+  // Search & Filter states
+  const [searchQuery, setSearchQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'all' | TransactionType>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+
+  // Bulk Selection Mode
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
+
+  const levelKey = `${effectiveAccountId ?? ''}:${currentParentId ?? 'root'}`;
+  const isChecklistMode = Boolean(checklistLevels[levelKey]);
+
   const handlePickAccount = (id: string) => {
     onSelectAccount(id);
     setCurrentParentId(null);
@@ -109,18 +130,35 @@ export const TransactionsPanel: React.FC<Props> = ({
     return trail;
   }, [currentParentId, transactions]);
 
-  // Transactions at THIS level only (folder view)
+  // Transactions at THIS level only + search & filter
   const levelTransactions = useMemo(() => {
     if (!effectiveAccountId) return [];
+    const q = searchQuery.trim().toLowerCase();
     return transactions
-      .filter(
-        (t) =>
-          t.accountId === effectiveAccountId &&
-          t.parentId === currentParentId &&
-          t.archived === showArchived
-      )
+      .filter((t) => {
+        if (t.accountId !== effectiveAccountId) return false;
+        if (t.parentId !== currentParentId) return false;
+        if (t.archived !== showArchived) return false;
+        if (typeFilter !== 'all' && t.type !== typeFilter) return false;
+        if (q && !t.title.toLowerCase().includes(q) && !(t.notes ?? '').toLowerCase().includes(q)) {
+          return false;
+        }
+        const effectiveDate = t.date ?? `${t.month}-01`;
+        if (dateFrom && effectiveDate < dateFrom) return false;
+        if (dateTo && effectiveDate > dateTo) return false;
+        return true;
+      })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [transactions, effectiveAccountId, currentParentId, showArchived]);
+  }, [
+    transactions,
+    effectiveAccountId,
+    currentParentId,
+    showArchived,
+    typeFilter,
+    searchQuery,
+    dateFrom,
+    dateTo,
+  ]);
 
   // Add Modal State
   const [addOpen, setAddOpen] = useState(false);
@@ -129,7 +167,6 @@ export const TransactionsPanel: React.FC<Props> = ({
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [notes, setNotes] = useState('');
-  const [checklistEnabled, setChecklistEnabled] = useState(false);
   const [month, setMonth] = useState(currentMonthISO());
   const [date, setDate] = useState(todayISO());
 
@@ -141,9 +178,9 @@ export const TransactionsPanel: React.FC<Props> = ({
   // Edit Modal State
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [editTitle, setEditTitle] = useState('');
+  const [editType, setEditType] = useState<TransactionType>('out');
   const [editAmount, setEditAmount] = useState('');
   const [editNotes, setEditNotes] = useState('');
-  const [editChecklist, setEditChecklist] = useState(false);
 
   // Log Drawer State
   const [logTx, setLogTx] = useState<Transaction | null>(null);
@@ -159,7 +196,6 @@ export const TransactionsPanel: React.FC<Props> = ({
     setTitle('');
     setAmount('');
     setNotes('');
-    setChecklistEnabled(false);
     setMonth(currentMonthISO());
     setDate(todayISO());
     setBillSearch('');
@@ -190,9 +226,9 @@ export const TransactionsPanel: React.FC<Props> = ({
         currentParentId,
         selectedBillGroup.id,
         chosen,
-        checklistEnabled,
+        isChecklistMode,
         month,
-        checklistEnabled ? null : date
+        isChecklistMode ? null : date
       );
       setAddOpen(false);
       return;
@@ -206,9 +242,9 @@ export const TransactionsPanel: React.FC<Props> = ({
       type: txType,
       amount: Number(amount),
       notes: notes.trim() || undefined,
-      checklistEnabled,
-      month: checklistEnabled ? month : date.slice(0, 7),
-      date: checklistEnabled ? null : date,
+      checklistEnabled: isChecklistMode,
+      month: isChecklistMode ? month : date.slice(0, 7),
+      date: isChecklistMode ? null : date,
     });
     setAddOpen(false);
   };
@@ -216,9 +252,9 @@ export const TransactionsPanel: React.FC<Props> = ({
   const openEdit = (tx: Transaction) => {
     setEditingTx(tx);
     setEditTitle(tx.title);
+    setEditType(tx.type);
     setEditAmount(String(tx.amount));
     setEditNotes(tx.notes ?? '');
-    setEditChecklist(tx.checklistEnabled);
   };
 
   const handleEditSubmit = (e: React.FormEvent) => {
@@ -226,9 +262,9 @@ export const TransactionsPanel: React.FC<Props> = ({
     if (!editingTx) return;
     onUpdateTransaction(editingTx.id, {
       title: editTitle.trim() || editingTx.title,
+      type: editType,
       amount: Number(editAmount) || editingTx.amount,
       notes: editNotes.trim() || undefined,
-      checklistEnabled: editChecklist,
     });
     setEditingTx(null);
   };
@@ -244,9 +280,22 @@ export const TransactionsPanel: React.FC<Props> = ({
   const accountBalance = computeAccountBalance(activeAccount, transactions);
   const currentParentTx = breadcrumbs[breadcrumbs.length - 1] ?? null;
   const subTotalAtLevel = levelTransactions.reduce((s, t) => s + t.amount, 0);
+  const hasActiveFilters = Boolean(searchQuery || typeFilter !== 'all' || dateFrom || dateTo);
+  const selectedIdList = levelTransactions
+    .filter((t) => selectedIds[t.id])
+    .map((t) => t.id);
+
+  const toggleSelectTx = (id: string) => {
+    setSelectedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const exitSelectionMode = () => {
+    setSelectionMode(false);
+    setSelectedIds({});
+  };
 
   return (
-    <section className="space-y-4">
+    <section className="space-y-3.5">
       {/* Mobile-first Horizontal Account Selector */}
       <div className="flex gap-2 overflow-x-auto pb-1">
         {activeAccounts.map((acc) => {
@@ -271,10 +320,10 @@ export const TransactionsPanel: React.FC<Props> = ({
       </div>
 
       {/* Account Summary & Action Bar */}
-      <div className="bg-white border border-[#E5E5E5] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-white border border-[#E5E5E5] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <p className="font-mono-tech text-[10px] uppercase tracking-[0.2em] text-[#737373]">
-            {activeAccount.bank} // {showArchived ? 'ARCHIVED LEDGER' : 'ACTIVE LEDGER'}
+          <p className="font-mono-tech text-[10px] uppercase tracking-[0.15em] text-[#737373]">
+            {activeAccount.bank} // {showArchived ? 'ARSIP' : 'AKTIF'}
           </p>
           <div className="flex flex-wrap items-baseline gap-2 mt-0.5">
             <h2 className="text-lg font-medium">{activeAccount.name}</h2>
@@ -284,30 +333,180 @@ export const TransactionsPanel: React.FC<Props> = ({
           </div>
         </div>
 
-        {!showArchived && (
-          <div className="flex items-center gap-2">
-            {activeAccounts.length >= 2 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => {
+              if (selectionMode) exitSelectionMode();
+              else setSelectionMode(true);
+            }}
+            className={`px-3 py-2 text-xs font-mono-tech uppercase border flex items-center gap-1.5 cursor-pointer ${
+              selectionMode
+                ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
+                : 'border-[#E5E5E5] bg-white text-[#737373] hover:text-[#0A0A0A]'
+            }`}
+          >
+            <CheckSquare className="w-3.5 h-3.5" />
+            <span>{selectionMode ? 'Selesai Select' : 'Select'}</span>
+          </button>
+
+          {!showArchived && (
+            <>
               <button
-                onClick={onOpenMove}
-                className="flex-1 sm:flex-none px-3.5 py-2.5 text-xs font-mono-tech uppercase border border-[#0A0A0A] bg-white hover:bg-[#0A0A0A] hover:text-white transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                onClick={() => onToggleLevelChecklist(levelKey)}
+                title="Aktifkan/nonaktifkan Checklist Mode untuk level cashflow ini"
+                className={`px-3 py-2 text-xs font-mono-tech uppercase border flex items-center gap-1.5 cursor-pointer ${
+                  isChecklistMode
+                    ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
+                    : 'border-[#E5E5E5] bg-white text-[#737373] hover:text-[#0A0A0A]'
+                }`}
               >
-                <ArrowRightLeft className="w-3.5 h-3.5" />
-                <span>Move</span>
+                <ListChecks className="w-3.5 h-3.5" />
+                <span>Checklist Mode: {isChecklistMode ? 'ON' : 'OFF'}</span>
               </button>
-            )}
-            <button
-              onClick={openAddModal}
-              className="flex-1 sm:flex-none px-4 py-2.5 text-xs font-mono-tech uppercase bg-[#0A0A0A] text-white hover:bg-neutral-800 flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{currentParentTx ? 'Sub Transaksi' : 'Transaksi Baru'}</span>
-            </button>
-          </div>
-        )}
+
+              {activeAccounts.length >= 2 && (
+                <button
+                  onClick={onOpenMove}
+                  className="px-3 py-2 text-xs font-mono-tech uppercase border border-[#0A0A0A] bg-white hover:bg-[#0A0A0A] hover:text-white transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowRightLeft className="w-3.5 h-3.5" />
+                  <span>Move</span>
+                </button>
+              )}
+              <button
+                onClick={openAddModal}
+                className="flex-1 sm:flex-none px-3.5 py-2 text-xs font-mono-tech uppercase bg-[#0A0A0A] text-white hover:bg-neutral-800 flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{currentParentTx ? 'Sub Transaksi' : 'Transaksi Baru'}</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
+      {/* Search & Filter Bar (Type + Date Range) */}
+      <div className="bg-white border border-[#E5E5E5] p-3 grid grid-cols-1 sm:grid-cols-12 gap-2">
+        <div className="sm:col-span-5 relative">
+          <Search className="w-3.5 h-3.5 text-[#737373] absolute left-3 top-2.5" />
+          <input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari transaksi..."
+            className="w-full pl-8 pr-3 py-1.5 text-xs sm:text-sm border border-[#E5E5E5] focus:border-[#0A0A0A] focus:outline-none"
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value as 'all' | TransactionType)}
+            className="w-full px-2.5 py-1.5 text-xs sm:text-sm border border-[#E5E5E5] bg-white font-mono-tech uppercase"
+          >
+            <option value="all">Semua Tipe</option>
+            <option value="in">IN</option>
+            <option value="out">OUT</option>
+          </select>
+        </div>
+        <div className="sm:col-span-5 flex items-center gap-1.5">
+          <input
+            type="date"
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+            title="Dari Tanggal"
+            className="flex-1 min-w-0 px-2 py-1.5 text-xs border border-[#E5E5E5] font-mono-tech"
+          />
+          <span className="text-xs text-[#737373]">–</span>
+          <input
+            type="date"
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+            title="Sampai Tanggal"
+            className="flex-1 min-w-0 px-2 py-1.5 text-xs border border-[#E5E5E5] font-mono-tech"
+          />
+          {hasActiveFilters && (
+            <button
+              onClick={() => {
+                setSearchQuery('');
+                setTypeFilter('all');
+                setDateFrom('');
+                setDateTo('');
+              }}
+              title="Reset Filter"
+              className="p-1.5 border border-[#E5E5E5] hover:border-[#0A0A0A] text-[#737373] hover:text-[#0A0A0A] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Bulk Selection Action Bar */}
+      {selectionMode && (
+        <div className="bg-[#0A0A0A] text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tech">
+          <div className="flex items-center gap-3">
+            <span>{selectedIdList.length} TERPILIH</span>
+            <button
+              onClick={() => {
+                const allSelected =
+                  levelTransactions.length > 0 &&
+                  selectedIdList.length === levelTransactions.length;
+                if (allSelected) {
+                  setSelectedIds({});
+                } else {
+                  const next: Record<string, boolean> = {};
+                  levelTransactions.forEach((t) => {
+                    next[t.id] = true;
+                  });
+                  setSelectedIds(next);
+                }
+              }}
+              className="underline cursor-pointer"
+            >
+              {selectedIdList.length === levelTransactions.length && levelTransactions.length > 0
+                ? 'Unselect All'
+                : `Select All (${levelTransactions.length})`}
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              disabled={selectedIdList.length === 0}
+              onClick={() => {
+                const actionLabel = showArchived ? 'pulihkan (restore)' : 'arsipkan';
+                if (
+                  confirm(
+                    `Yakin ingin meng-${actionLabel} ${selectedIdList.length} transaksi terpilih?`
+                  )
+                ) {
+                  onBulkArchiveTransactions(selectedIdList, !showArchived);
+                  exitSelectionMode();
+                }
+              }}
+              className="px-2.5 py-1 border border-white/30 hover:bg-white hover:text-[#0A0A0A] disabled:opacity-40 cursor-pointer"
+            >
+              {showArchived ? 'Restore' : 'Archive'} ({selectedIdList.length})
+            </button>
+            <button
+              disabled={selectedIdList.length === 0}
+              onClick={() => {
+                if (
+                  confirm(
+                    `Hapus permanen ${selectedIdList.length} transaksi terpilih beserta sub-transaksinya?`
+                  )
+                ) {
+                  onBulkDeleteTransactions(selectedIdList);
+                  exitSelectionMode();
+                }
+              }}
+              className="px-2.5 py-1 bg-red-600 text-white hover:bg-red-700 disabled:opacity-40 cursor-pointer"
+            >
+              Delete ({selectedIdList.length})
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Folder-Style Breadcrumb Navigation */}
-      <div className="flex items-center gap-1.5 overflow-x-auto py-1 font-mono-tech text-xs">
+      <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 font-mono-tech text-xs">
         <button
           onClick={() => setCurrentParentId(null)}
           className={`px-2 py-1 border shrink-0 cursor-pointer ${
@@ -340,12 +539,9 @@ export const TransactionsPanel: React.FC<Props> = ({
 
       {/* Sub-level context banner */}
       {currentParentTx && (
-        <div className="bg-[#FAFAFA] border border-[#E5E5E5] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="bg-[#FAFAFA] border border-[#E5E5E5] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div>
-            <span className="font-mono-tech text-[10px] uppercase text-[#737373] block">
-              SUB-TRANSAKSI DI DALAM FOLDER
-            </span>
-            <span className="font-medium text-sm">{currentParentTx.title}</span>
+            <span className="font-medium">{currentParentTx.title}</span>
             <span className="font-mono-tech text-[#737373] ml-2">
               (Alokasi Parent: {formatIDR(currentParentTx.amount)})
             </span>
@@ -356,14 +552,16 @@ export const TransactionsPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Transaction List (Current Level Only) */}
+      {/* Compact Transaction List (Single Main Row per Transaction) */}
       {levelTransactions.length === 0 ? (
         <div className="border border-dashed border-[#D4D4D4] bg-white p-8 text-center text-sm text-[#737373]">
-          {showArchived
-            ? 'Tidak ada transaksi arsip di level ini.'
-            : currentParentTx
-              ? 'Belum ada sub-transaksi di dalam folder ini. Klik "+ Sub Transaksi" untuk menambahkan.'
-              : 'Belum ada transaksi di rekening ini.'}
+          {hasActiveFilters
+            ? 'Tidak ada transaksi yang cocok dengan pencarian / filter.'
+            : showArchived
+              ? 'Tidak ada transaksi arsip di level ini.'
+              : currentParentTx
+                ? 'Belum ada sub-transaksi di dalam folder ini.'
+                : 'Belum ada transaksi di rekening ini.'}
         </div>
       ) : (
         <div className="divide-y divide-[#E5E5E5] border border-[#E5E5E5] bg-white">
@@ -371,150 +569,154 @@ export const TransactionsPanel: React.FC<Props> = ({
             const childCount = transactions.filter(
               (c) => c.parentId === tx.id && !c.archived
             ).length;
-            const isDraft = tx.checklistEnabled && tx.status === 'draft';
+            const showCheckbox = isChecklistMode || tx.checklistEnabled;
+            const isDraft = showCheckbox && tx.status === 'draft';
 
             return (
               <div
                 key={tx.id}
-                className={`p-4 flex flex-col gap-3 transition-colors ${
+                className={`px-3.5 py-3 flex items-start justify-between gap-3 transition-colors ${
                   isDraft ? 'bg-[#FAFAFA]' : 'bg-white'
                 }`}
               >
-                <div className="flex items-start justify-between gap-3">
-                  {/* Left: Optional Checklist + Title */}
-                  <div className="flex items-start gap-3 min-w-0">
-                    {tx.checklistEnabled && !tx.archived && (
-                      <button
-                        onClick={() => onToggleChecklist(tx.id)}
-                        className="mt-0.5 text-[#0A0A0A] hover:opacity-70 shrink-0 cursor-pointer"
-                        title={tx.status === 'done' ? 'Mark as Draft' : 'Mark as Done'}
-                      >
-                        {tx.status === 'done' ? (
-                          <CheckSquare className="w-5 h-5" />
-                        ) : (
-                          <Square className="w-5 h-5 text-[#A3A3A3]" />
-                        )}
-                      </button>
-                    )}
+                {/* Left: Bulk Select / Checklist + Badges + Title + Inline Date & Sub-Folder Link */}
+                <div className="flex items-start gap-2.5 min-w-0">
+                  {selectionMode && (
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedIds[tx.id])}
+                      onChange={() => toggleSelectTx(tx.id)}
+                      className="mt-1 w-4 h-4 accent-[#0A0A0A] shrink-0 cursor-pointer"
+                    />
+                  )}
+                  {showCheckbox && !tx.archived && !selectionMode && (
+                    <button
+                      onClick={() => onToggleChecklist(tx.id)}
+                      className="mt-0.5 text-[#0A0A0A] hover:opacity-70 shrink-0 cursor-pointer"
+                      title={tx.status === 'done' ? 'Mark as Draft' : 'Mark as Done'}
+                    >
+                      {tx.status === 'done' ? (
+                        <CheckSquare className="w-4 h-4" />
+                      ) : (
+                        <Square className="w-4 h-4 text-[#A3A3A3]" />
+                      )}
+                    </button>
+                  )}
 
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-0.5 font-mono-tech text-[10px] px-1.5 py-0.5 uppercase ${
+                          tx.type === 'in'
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            : 'bg-neutral-100 text-[#0A0A0A] border border-[#E5E5E5]'
+                        }`}
+                      >
+                        {tx.type === 'in' ? (
+                          <ArrowDownLeft className="w-2.5 h-2.5" />
+                        ) : (
+                          <ArrowUpRight className="w-2.5 h-2.5" />
+                        )}
+                        {tx.type}
+                      </span>
+
+                      {showCheckbox && (
                         <span
-                          className={`inline-flex items-center gap-0.5 font-mono-tech text-[10px] px-1.5 py-0.5 uppercase ${
-                            tx.type === 'in'
-                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                              : 'bg-neutral-100 text-[#0A0A0A] border border-[#E5E5E5]'
+                          className={`font-mono-tech text-[10px] px-1.5 py-0.5 uppercase border ${
+                            tx.status === 'done'
+                              ? 'bg-[#0A0A0A] text-white border-[#0A0A0A]'
+                              : 'bg-amber-50 text-amber-800 border-amber-200'
                           }`}
                         >
-                          {tx.type === 'in' ? (
-                            <ArrowDownLeft className="w-3 h-3" />
-                          ) : (
-                            <ArrowUpRight className="w-3 h-3" />
-                          )}
-                          {tx.type}
+                          {tx.status === 'done' ? 'DONE' : 'DRAFT'}
                         </span>
+                      )}
 
-                        {tx.checklistEnabled && (
-                          <span
-                            className={`font-mono-tech text-[10px] px-1.5 py-0.5 uppercase border ${
-                              tx.status === 'done'
-                                ? 'bg-[#0A0A0A] text-white border-[#0A0A0A]'
-                                : 'bg-amber-50 text-amber-800 border-amber-200'
-                            }`}
-                          >
-                            {tx.status === 'done' ? 'DONE' : 'DRAFT'}
-                          </span>
-                        )}
+                      {tx.movePairId && (
+                        <span className="font-mono-tech text-[10px] px-1.5 py-0.5 uppercase bg-blue-50 text-blue-800 border border-blue-200">
+                          MOVE
+                        </span>
+                      )}
+                      {tx.isAdminFee && (
+                        <span className="font-mono-tech text-[10px] px-1.5 py-0.5 uppercase bg-purple-50 text-purple-800 border border-purple-200">
+                          ADMIN
+                        </span>
+                      )}
+                      {tx.billGroupId && (
+                        <span className="font-mono-tech text-[10px] px-1.5 py-0.5 uppercase bg-indigo-50 text-indigo-800 border border-indigo-200">
+                          TAGIHAN
+                        </span>
+                      )}
 
-                        {tx.movePairId && (
-                          <span className="font-mono-tech text-[10px] px-1.5 py-0.5 uppercase bg-blue-50 text-blue-800 border border-blue-200">
-                            MOVE
-                          </span>
-                        )}
-
-                        {tx.isAdminFee && (
-                          <span className="font-mono-tech text-[10px] px-1.5 py-0.5 uppercase bg-purple-50 text-purple-800 border border-purple-200">
-                            ADMIN FEE
-                          </span>
-                        )}
-
-                        {tx.billGroupId && (
-                          <span className="font-mono-tech text-[10px] px-1.5 py-0.5 uppercase bg-indigo-50 text-indigo-800 border border-indigo-200">
-                            TAGIHAN
-                          </span>
-                        )}
-                      </div>
-
-                      <div
-                        className={`text-sm sm:text-base font-medium ${
+                      <span
+                        className={`text-sm font-medium truncate ${
                           isDraft ? 'text-[#737373]' : 'text-[#0A0A0A]'
                         }`}
                       >
                         {tx.title}
-                      </div>
-
-                      {/* Date vs Month-only rule */}
-                      <div className="font-mono-tech text-[11px] text-[#737373] mt-0.5">
-                        {tx.checklistEnabled && tx.status === 'draft' ? (
-                          <span>Bulan: {formatMonthLabel(tx.month)} (Belum dicentang)</span>
-                        ) : (
-                          <span>Tanggal: {tx.date ?? formatMonthLabel(tx.month)}</span>
-                        )}
-                      </div>
+                      </span>
                     </div>
-                  </div>
 
-                  {/* Right: Amount */}
-                  <div className="text-right shrink-0">
-                    <div
-                      className={`font-mono-tech text-sm sm:text-base font-semibold ${
-                        tx.type === 'in' ? 'text-emerald-700' : 'text-[#0A0A0A]'
-                      }`}
-                    >
-                      {tx.type === 'in' ? '+' : '-'}
-                      {formatIDR(tx.amount)}
+                    {/* Date + Sub-Folder link inline (no extra sub-row!) */}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-tech text-[11px] text-[#737373]">
+                      <span>
+                        {showCheckbox && tx.status === 'draft'
+                          ? `Bulan: ${formatMonthLabel(tx.month)}`
+                          : tx.date ?? formatMonthLabel(tx.month)}
+                      </span>
+                      <button
+                        onClick={() => setCurrentParentId(tx.id)}
+                        className="inline-flex items-center gap-1 text-[#0A0A0A] hover:underline cursor-pointer"
+                      >
+                        <FolderOpen className="w-3 h-3" />
+                        <span>{childCount > 0 ? `Sub (${childCount})` : 'Sub'}</span>
+                      </button>
                     </div>
                   </div>
                 </div>
 
-                {/* Action Footer Row */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F0F0F0]">
-                  <button
-                    onClick={() => setCurrentParentId(tx.id)}
-                    className="inline-flex items-center gap-1.5 font-mono-tech text-[11px] text-[#0A0A0A] hover:underline cursor-pointer"
+                {/* Right: Amount + Compact Action Icons directly below amount */}
+                <div className="text-right shrink-0 flex flex-col items-end gap-1">
+                  <div
+                    className={`font-mono-tech text-sm font-semibold ${
+                      tx.type === 'in' ? 'text-emerald-700' : 'text-[#0A0A0A]'
+                    }`}
                   >
-                    <FolderOpen className="w-3.5 h-3.5" />
-                    <span>
-                      {childCount > 0 ? `Buka Sub-Transaksi (${childCount})` : 'Masuk Folder Sub'}
-                    </span>
-                  </button>
+                    {tx.type === 'in' ? '+' : '-'}
+                    {formatIDR(tx.amount)}
+                  </div>
 
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-0.5">
                     <button
                       onClick={() => setLogTx(tx)}
                       title="Activity Log"
-                      className="p-1.5 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
+                      className="p-1 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
                     >
-                      <History className="w-4 h-4" />
+                      <History className="w-3.5 h-3.5" />
                     </button>
                     {!tx.archived && (
                       <button
                         onClick={() => openEdit(tx)}
                         title="Edit"
-                        className="p-1.5 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
+                        className="p-1 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
                       >
-                        <Pencil className="w-4 h-4" />
+                        <Pencil className="w-3.5 h-3.5" />
                       </button>
                     )}
                     <button
-                      onClick={() => onArchiveTransaction(tx.id, !tx.archived)}
+                      onClick={() => {
+                        const actionLabel = tx.archived ? 'pulihkan (restore)' : 'arsipkan';
+                        if (confirm(`Yakin ingin meng-${actionLabel} transaksi "${tx.title}"?`)) {
+                          onArchiveTransaction(tx.id, !tx.archived);
+                        }
+                      }}
                       title={tx.archived ? 'Restore' : 'Archive'}
-                      className="p-1.5 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
+                      className="p-1 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
                     >
                       {tx.archived ? (
-                        <RotateCcw className="w-4 h-4" />
+                        <RotateCcw className="w-3.5 h-3.5" />
                       ) : (
-                        <Archive className="w-4 h-4" />
+                        <Archive className="w-3.5 h-3.5" />
                       )}
                     </button>
                     <button
@@ -524,9 +726,9 @@ export const TransactionsPanel: React.FC<Props> = ({
                         }
                       }}
                       title="Permanent Delete"
-                      className="p-1.5 text-[#737373] hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                      className="p-1 text-[#737373] hover:text-red-600 hover:bg-red-50 cursor-pointer"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
@@ -536,14 +738,14 @@ export const TransactionsPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* ADD TRANSACTION MODAL (includes Tagihan & Checklist) */}
+      {/* ADD TRANSACTION MODAL */}
       {addOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-lg max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
               <div>
                 <p className="font-mono-tech text-[10px] uppercase tracking-widest text-[#737373]">
-                  {currentParentTx ? `SUB-TRANSAKSI // ${currentParentTx.title}` : 'NEW TRANSACTION'}
+                  {currentParentTx ? `SUB-TRANSAKSI // ${currentParentTx.title}` : 'TRANSAKSI BARU'}
                 </p>
                 <h3 className="text-base font-medium">Tambah Transaksi</h3>
               </div>
@@ -553,13 +755,10 @@ export const TransactionsPanel: React.FC<Props> = ({
             </div>
 
             <form onSubmit={handleAddSubmit} className="p-5 space-y-4">
-              {/* Type IN / OUT */}
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setTxType('out');
-                  }}
+                  onClick={() => setTxType('out')}
                   className={`py-2.5 text-xs font-mono-tech uppercase border cursor-pointer ${
                     txType === 'out'
                       ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
@@ -584,7 +783,6 @@ export const TransactionsPanel: React.FC<Props> = ({
                 </button>
               </div>
 
-              {/* OUT Sub-mode: Regular vs Tagihan */}
               {txType === 'out' && (
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -613,7 +811,6 @@ export const TransactionsPanel: React.FC<Props> = ({
                 </div>
               )}
 
-              {/* Regular Form vs Tagihan Picker */}
               {txType === 'out' && outMode === 'bill' ? (
                 <div className="space-y-3 border border-[#E5E5E5] p-3.5 bg-[#FAFAFA]">
                   <div className="relative">
@@ -708,27 +905,15 @@ export const TransactionsPanel: React.FC<Props> = ({
                 </>
               )}
 
-              {/* Optional Checklist Feature */}
-              <div className="p-3.5 border border-[#E5E5E5] bg-[#FAFAFA] space-y-3">
-                <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <div>
-                    <span className="text-sm font-medium block">Aktifkan Fitur Centang (Opsional)</span>
-                    <span className="text-xs text-[#737373]">
-                      Default OFF. Jika ON, hanya ada bulan & berstatus DRAFT sampai dicentang.
-                    </span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={checklistEnabled}
-                    onChange={(e) => setChecklistEnabled(e.target.checked)}
-                    className="w-4 h-4 accent-[#0A0A0A]"
-                  />
-                </label>
-
-                {checklistEnabled ? (
+              {/* Time input governed by level's Checklist Mode */}
+              <div className="p-3.5 border border-[#E5E5E5] bg-[#FAFAFA] space-y-2">
+                <div className="font-mono-tech text-[10px] uppercase text-[#737373]">
+                  Checklist Mode Level Ini: <strong>{isChecklistMode ? 'ON' : 'OFF'}</strong>
+                </div>
+                {isChecklistMode ? (
                   <div>
                     <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
-                      Bulan Transaksi (Tanggal muncul saat dicentang)
+                      Bulan Transaksi (Tanggal otomatis muncul saat dicentang)
                     </label>
                     <input
                       type="month"
@@ -765,7 +950,7 @@ export const TransactionsPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* EDIT MODAL */}
+      {/* EDIT MODAL (supports editing Tipe Transaksi IN/OUT) */}
       {editingTx && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-md">
@@ -776,6 +961,30 @@ export const TransactionsPanel: React.FC<Props> = ({
               </button>
             </div>
             <form onSubmit={handleEditSubmit} className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditType('out')}
+                  className={`py-2 text-xs font-mono-tech uppercase border cursor-pointer ${
+                    editType === 'out'
+                      ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
+                      : 'border-[#E5E5E5] bg-white'
+                  }`}
+                >
+                  CASHFLOW OUT
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditType('in')}
+                  className={`py-2 text-xs font-mono-tech uppercase border cursor-pointer ${
+                    editType === 'in'
+                      ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
+                      : 'border-[#E5E5E5] bg-white'
+                  }`}
+                >
+                  CASHFLOW IN
+                </button>
+              </div>
               <div>
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                   Judul
@@ -799,15 +1008,6 @@ export const TransactionsPanel: React.FC<Props> = ({
                   className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] font-mono-tech"
                 />
               </div>
-              <label className="flex items-center gap-2 text-sm cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editChecklist}
-                  onChange={(e) => setEditChecklist(e.target.checked)}
-                  className="w-4 h-4 accent-[#0A0A0A]"
-                />
-                <span>Aktifkan fitur centang (Checklist mode)</span>
-              </label>
               <button
                 type="submit"
                 className="w-full py-3 bg-[#0A0A0A] text-white text-sm font-medium cursor-pointer"
@@ -826,7 +1026,7 @@ export const TransactionsPanel: React.FC<Props> = ({
             <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
               <div>
                 <p className="font-mono-tech text-[10px] uppercase tracking-widest text-[#737373]">
-                  AUDIT TRAIL
+                  ACTIVITY LOG
                 </p>
                 <h3 className="text-base font-medium">{logTx.title}</h3>
               </div>

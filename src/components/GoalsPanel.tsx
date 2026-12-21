@@ -133,7 +133,12 @@ export const GoalsPanel: React.FC<Props> = ({
 
                   <div className="flex items-center gap-1 shrink-0">
                     <button
-                      onClick={() => onArchiveGoal(goal.id, !goal.archived)}
+                      onClick={() => {
+                        const actionLabel = goal.archived ? 'pulihkan (restore)' : 'arsipkan';
+                        if (confirm(`Yakin ingin meng-${actionLabel} goal "${goal.title}"?`)) {
+                          onArchiveGoal(goal.id, !goal.archived);
+                        }
+                      }}
                       className="p-2 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
                       title={goal.archived ? 'Restore' : 'Archive'}
                     >

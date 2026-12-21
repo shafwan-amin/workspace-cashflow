@@ -6,6 +6,10 @@ export const SEED_STATE: AppState = {
     'amin@gmail.com': 'ws_personal',
     'rama@gmail.com': 'ws_personal',
   },
+  checklistLevels: {
+    'acc_bca:tx_family_budget': true,
+    'acc_bca:tx_sub_groceries': true,
+  },
   workspaces: [
     {
       id: 'ws_personal',

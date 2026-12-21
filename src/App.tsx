@@ -560,9 +560,23 @@ export function App() {
     notify(`${created.length} transaksi tagihan otomatis dibuat`);
   };
 
+  const handleToggleLevelChecklist = (levelKey: string) => {
+    setState((prev) => {
+      const current = Boolean(prev.checklistLevels?.[levelKey]);
+      const next = !current;
+      return {
+        ...prev,
+        checklistLevels: {
+          ...(prev.checklistLevels ?? {}),
+          [levelKey]: next,
+        },
+      };
+    });
+  };
+
   const handleUpdateTransaction = (
     id: string,
-    patch: { title: string; amount: number; notes?: string; checklistEnabled: boolean }
+    patch: { title: string; type: TransactionType; amount: number; notes?: string }
   ) => {
     const nowIso = new Date().toISOString();
     setState((prev) => ({
@@ -572,11 +586,9 @@ export function App() {
         return {
           ...t,
           title: patch.title,
+          type: patch.type,
           amount: patch.amount,
           notes: patch.notes,
-          checklistEnabled: patch.checklistEnabled,
-          status: patch.checklistEnabled ? t.status : 'done',
-          date: patch.checklistEnabled && t.status === 'draft' ? null : t.date ?? todayISO(),
           logs: [...t.logs, { id: uid('log'), action: 'updated', by: actorName, at: nowIso }],
         };
       }),
@@ -653,6 +665,53 @@ export function App() {
       };
     });
     notify('Transaksi dihapus permanen');
+  };
+
+  const handleBulkArchiveTransactions = (ids: string[], archived: boolean) => {
+    const idSet = new Set(ids);
+    const nowIso = new Date().toISOString();
+    setState((prev) => ({
+      ...prev,
+      transactions: prev.transactions.map((t) =>
+        idSet.has(t.id)
+          ? {
+              ...t,
+              archived,
+              logs: [
+                ...t.logs,
+                {
+                  id: uid('log'),
+                  action: archived ? 'archived' : 'restored',
+                  by: actorName,
+                  at: nowIso,
+                },
+              ],
+            }
+          : t
+      ),
+    }));
+    notify(`${ids.length} transaksi ${archived ? 'diarsipkan' : 'dipulihkan'}`);
+  };
+
+  const handleBulkDeleteTransactions = (ids: string[]) => {
+    setState((prev) => {
+      const toDelete = new Set<string>(ids);
+      let added = true;
+      while (added) {
+        added = false;
+        for (const t of prev.transactions) {
+          if (t.parentId && toDelete.has(t.parentId) && !toDelete.has(t.id)) {
+            toDelete.add(t.id);
+            added = true;
+          }
+        }
+      }
+      return {
+        ...prev,
+        transactions: prev.transactions.filter((t) => !toDelete.has(t.id)),
+      };
+    });
+    notify(`${ids.length} transaksi dihapus permanen`);
   };
 
   const handleApplyTemplate = (
@@ -805,6 +864,13 @@ export function App() {
               transactions={wsTransactions}
               showArchived={showArchived}
               onAddAccount={handleAddAccount}
+              onRenameAccount={(id, name, bank) => {
+                setState((p) => ({
+                  ...p,
+                  accounts: p.accounts.map((a) => (a.id === id ? { ...a, name, bank } : a)),
+                }));
+                notify(`Rekening diubah menjadi "${name}"`);
+              }}
               onArchiveAccount={(id, archived) =>
                 setState((p) => ({
                   ...p,
@@ -837,12 +903,16 @@ export function App() {
             transactions={wsTransactions}
             billGroups={wsBillGroups}
             showArchived={showArchived}
+            checklistLevels={state.checklistLevels ?? {}}
+            onToggleLevelChecklist={handleToggleLevelChecklist}
             onAddTransaction={handleAddTransaction}
             onAddBillTransactions={handleAddBillTransactions}
             onUpdateTransaction={handleUpdateTransaction}
             onToggleChecklist={handleToggleChecklist}
             onArchiveTransaction={handleArchiveTransaction}
             onDeleteTransaction={handleDeleteTransaction}
+            onBulkArchiveTransactions={handleBulkArchiveTransactions}
+            onBulkDeleteTransactions={handleBulkDeleteTransactions}
             onOpenMove={() => setMoveModalOpen(true)}
           />
         )}

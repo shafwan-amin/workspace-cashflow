@@ -7,6 +7,8 @@ import {
   CalendarClock,
   ArrowRightLeft,
   ChevronRight,
+  Pencil,
+  Search,
   X,
 } from 'lucide-react';
 import { Account, Transaction } from '../types';
@@ -25,6 +27,7 @@ interface Props {
     adminFeeAmount: number;
     adminFeeDay: number;
   }) => void;
+  onRenameAccount: (id: string, name: string, bank: string) => void;
   onArchiveAccount: (id: string, archived: boolean) => void;
   onDeleteAccount: (id: string) => void;
   onSelectAccount: (id: string) => void;
@@ -39,12 +42,14 @@ export const AccountsPanel: React.FC<Props> = ({
   transactions,
   showArchived,
   onAddAccount,
+  onRenameAccount,
   onArchiveAccount,
   onDeleteAccount,
   onSelectAccount,
   onOpenMove,
   onRunAdminFees,
 }) => {
+  const [searchQuery, setSearchQuery] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [bank, setBank] = useState('');
@@ -54,8 +59,18 @@ export const AccountsPanel: React.FC<Props> = ({
   const [adminFeeAmount, setAdminFeeAmount] = useState('15000');
   const [adminFeeDay, setAdminFeeDay] = useState('25');
 
-  const visibleAccounts = accounts.filter((a) => a.archived === showArchived);
+  const [renamingAcc, setRenamingAcc] = useState<Account | null>(null);
+  const [renameName, setRenameName] = useState('');
+  const [renameBank, setRenameBank] = useState('');
+
+  const visibleAccounts = accounts.filter((a) => {
+    if (a.archived !== showArchived) return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return a.name.toLowerCase().includes(q) || a.bank.toLowerCase().includes(q);
+  });
   const hasAdminFeeAccounts = accounts.some((a) => !a.archived && a.adminFee.enabled);
+  const activeCount = accounts.filter((a) => !a.archived).length;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,6 +89,13 @@ export const AccountsPanel: React.FC<Props> = ({
     setInitialBalance('');
     setAdminFeeEnabled(false);
     setModalOpen(false);
+  };
+
+  const handleRenameSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renamingAcc || !renameName.trim()) return;
+    onRenameAccount(renamingAcc.id, renameName.trim(), renameBank.trim() || renamingAcc.bank);
+    setRenamingAcc(null);
   };
 
   return (
@@ -95,7 +117,7 @@ export const AccountsPanel: React.FC<Props> = ({
               <span>Sync Admin Fee</span>
             </button>
           )}
-          {!showArchived && visibleAccounts.length >= 2 && (
+          {!showArchived && activeCount >= 2 && (
             <button
               onClick={onOpenMove}
               className="flex-1 sm:flex-none px-3 py-2.5 text-xs font-mono-tech uppercase border border-[#0A0A0A] bg-white hover:bg-[#0A0A0A] hover:text-white transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
@@ -116,10 +138,25 @@ export const AccountsPanel: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Search Rekening */}
+      <div className="relative">
+        <Search className="w-4 h-4 text-[#737373] absolute left-3.5 top-3" />
+        <input
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Cari nama rekening atau bank..."
+          className="w-full pl-10 pr-4 py-2.5 text-sm border border-[#E5E5E5] bg-white focus:border-[#0A0A0A] focus:outline-none"
+        />
+      </div>
+
       {visibleAccounts.length === 0 ? (
         <div className="border border-dashed border-[#D4D4D4] bg-white p-8 text-center">
           <p className="text-sm text-[#737373]">
-            {showArchived ? 'Tidak ada rekening yang diarsipkan.' : 'Belum ada rekening. Tambahkan rekening pertama Anda.'}
+            {searchQuery
+              ? 'Rekening tidak ditemukan.'
+              : showArchived
+                ? 'Tidak ada rekening yang diarsipkan.'
+                : 'Belum ada rekening. Tambahkan rekening pertama Anda.'}
           </p>
         </div>
       ) : (
@@ -150,8 +187,26 @@ export const AccountsPanel: React.FC<Props> = ({
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    {!acc.archived && (
+                      <button
+                        onClick={() => {
+                          setRenamingAcc(acc);
+                          setRenameName(acc.name);
+                          setRenameBank(acc.bank);
+                        }}
+                        title="Rename Rekening"
+                        className="p-2 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
-                      onClick={() => onArchiveAccount(acc.id, !acc.archived)}
+                      onClick={() => {
+                        const actionLabel = acc.archived ? 'pulihkan (restore)' : 'arsipkan';
+                        if (confirm(`Yakin ingin meng-${actionLabel} rekening "${acc.name}"?`)) {
+                          onArchiveAccount(acc.id, !acc.archived);
+                        }
+                      }}
                       title={acc.archived ? 'Restore' : 'Archive'}
                       className="p-2 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
                     >
@@ -206,7 +261,50 @@ export const AccountsPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Add Account Modal (Mobile Bottom Sheet -> Desktop Dialog) */}
+      {/* Rename Account Modal */}
+      {renamingAcc && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-md">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
+              <h3 className="text-base font-medium">Rename Rekening</h3>
+              <button onClick={() => setRenamingAcc(null)} className="p-2 hover:bg-neutral-100 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleRenameSubmit} className="p-5 space-y-4">
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                  Nama Rekening
+                </label>
+                <input
+                  required
+                  value={renameName}
+                  onChange={(e) => setRenameName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] focus:border-[#0A0A0A] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                  Bank / Institusi
+                </label>
+                <input
+                  value={renameBank}
+                  onChange={(e) => setRenameBank(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] focus:border-[#0A0A0A] focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full py-3 bg-[#0A0A0A] text-white text-sm font-medium hover:bg-neutral-800 cursor-pointer"
+              >
+                Simpan Perubahan
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add Account Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-md max-h-[92vh] overflow-y-auto">

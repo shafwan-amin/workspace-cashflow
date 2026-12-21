@@ -134,6 +134,8 @@ export interface AppState {
   currentUser: User | null;
   /** Maps user email -> latest visited workspaceId */
   latestWorkspaceByEmail: Record<string, string>;
+  /** Maps `${accountId}:${parentId ?? 'root'}` -> whether Checklist Mode is ON for that level */
+  checklistLevels?: Record<string, boolean>;
   workspaces: Workspace[];
   accounts: Account[];
   transactions: Transaction[];
