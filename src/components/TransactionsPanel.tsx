@@ -18,7 +18,7 @@ import {
   ArrowRightLeft,
   ListChecks,
 } from 'lucide-react';
-import { Account, BillGroup, BillItem, Transaction, TransactionType } from '../types';
+import { Account, BillGroup, BillItem, Category, Transaction, TransactionType } from '../types';
 import {
   computeAccountBalance,
   currentMonthISO,
@@ -34,12 +34,15 @@ interface Props {
   onSelectAccount: (id: string) => void;
   transactions: Transaction[];
   billGroups: BillGroup[];
+  categories: Category[];
   showArchived: boolean;
   checklistLevels: Record<string, boolean>;
   onToggleLevelChecklist: (levelKey: string) => void;
+  onQuickCreateCategory: (name: string, type: TransactionType) => string;
   onAddTransaction: (data: {
     accountId: string;
     parentId: string | null;
+    categoryId?: string | null;
     title: string;
     type: TransactionType;
     amount: number;
@@ -59,7 +62,7 @@ interface Props {
   ) => void;
   onUpdateTransaction: (
     id: string,
-    patch: { title: string; type: TransactionType; amount: number; notes?: string }
+    patch: { title: string; type: TransactionType; amount: number; categoryId?: string | null; notes?: string }
   ) => void;
   onToggleChecklist: (id: string) => void;
   onArchiveTransaction: (id: string, archived: boolean) => void;
@@ -75,9 +78,11 @@ export const TransactionsPanel: React.FC<Props> = ({
   onSelectAccount,
   transactions,
   billGroups,
+  categories,
   showArchived,
   checklistLevels,
   onToggleLevelChecklist,
+  onQuickCreateCategory,
   onAddTransaction,
   onAddBillTransactions,
   onUpdateTransaction,
@@ -164,6 +169,8 @@ export const TransactionsPanel: React.FC<Props> = ({
   const [addOpen, setAddOpen] = useState(false);
   const [txType, setTxType] = useState<TransactionType>('out');
   const [outMode, setOutMode] = useState<'regular' | 'bill'>('regular');
+  const [categoryId, setCategoryId] = useState<string>('');
+  const [quickCatName, setQuickCatName] = useState('');
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [notes, setNotes] = useState('');
@@ -179,6 +186,8 @@ export const TransactionsPanel: React.FC<Props> = ({
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editType, setEditType] = useState<TransactionType>('out');
+  const [editCategoryId, setEditCategoryId] = useState<string>('');
+  const [editQuickCatName, setEditQuickCatName] = useState('');
   const [editAmount, setEditAmount] = useState('');
   const [editNotes, setEditNotes] = useState('');
 
@@ -193,6 +202,8 @@ export const TransactionsPanel: React.FC<Props> = ({
   const openAddModal = () => {
     setTxType('out');
     setOutMode('regular');
+    setCategoryId('');
+    setQuickCatName('');
     setTitle('');
     setAmount('');
     setNotes('');
@@ -238,6 +249,7 @@ export const TransactionsPanel: React.FC<Props> = ({
     onAddTransaction({
       accountId: effectiveAccountId,
       parentId: currentParentId,
+      categoryId: categoryId || null,
       title: title.trim(),
       type: txType,
       amount: Number(amount),
@@ -253,6 +265,8 @@ export const TransactionsPanel: React.FC<Props> = ({
     setEditingTx(tx);
     setEditTitle(tx.title);
     setEditType(tx.type);
+    setEditCategoryId(tx.categoryId ?? '');
+    setEditQuickCatName('');
     setEditAmount(String(tx.amount));
     setEditNotes(tx.notes ?? '');
   };
@@ -263,6 +277,7 @@ export const TransactionsPanel: React.FC<Props> = ({
     onUpdateTransaction(editingTx.id, {
       title: editTitle.trim() || editingTx.title,
       type: editType,
+      categoryId: editCategoryId || null,
       amount: Number(editAmount) || editingTx.amount,
       notes: editNotes.trim() || undefined,
     });
@@ -647,6 +662,21 @@ export const TransactionsPanel: React.FC<Props> = ({
                           TAGIHAN
                         </span>
                       )}
+                      {(() => {
+                        const cat = tx.categoryId
+                          ? categories.find((c) => c.id === tx.categoryId)
+                          : undefined;
+                        if (!cat) return null;
+                        return (
+                          <span className="inline-flex items-center gap-1 font-mono-tech text-[10px] px-1.5 py-0.5 border border-[#E5E5E5] bg-[#FAFAFA] text-[#525252]">
+                            <span
+                              className="w-1.5 h-1.5 shrink-0"
+                              style={{ backgroundColor: cat.color }}
+                            />
+                            {cat.name}
+                          </span>
+                        );
+                      })()}
 
                       <span
                         className={`text-sm font-medium truncate ${
@@ -902,6 +932,45 @@ export const TransactionsPanel: React.FC<Props> = ({
                       className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] font-mono-tech"
                     />
                   </div>
+                  <div className="space-y-2">
+                    <label className="block font-mono-tech text-[10px] uppercase text-[#737373]">
+                      Kategori (Opsional)
+                    </label>
+                    <select
+                      value={categoryId}
+                      onChange={(e) => setCategoryId(e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm border border-[#E5E5E5] bg-white"
+                    >
+                      <option value="">Uncategorized (Tanpa Kategori)</option>
+                      {categories
+                        .filter((c) => c.type === txType)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                    </select>
+                    <div className="flex gap-1.5">
+                      <input
+                        value={quickCatName}
+                        onChange={(e) => setQuickCatName(e.target.value)}
+                        placeholder="+ Buat kategori baru..."
+                        className="flex-1 px-3 py-1.5 text-xs border border-[#E5E5E5]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!quickCatName.trim()) return;
+                          const newId = onQuickCreateCategory(quickCatName.trim(), txType);
+                          setCategoryId(newId);
+                          setQuickCatName('');
+                        }}
+                        className="px-3 py-1.5 text-[11px] font-mono-tech uppercase border border-[#0A0A0A] hover:bg-[#0A0A0A] hover:text-white cursor-pointer"
+                      >
+                        Tambah
+                      </button>
+                    </div>
+                  </div>
                 </>
               )}
 
@@ -1007,6 +1076,45 @@ export const TransactionsPanel: React.FC<Props> = ({
                   onChange={(e) => setEditAmount(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] font-mono-tech"
                 />
+              </div>
+              <div className="space-y-2">
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373]">
+                  Kategori (Opsional)
+                </label>
+                <select
+                  value={editCategoryId}
+                  onChange={(e) => setEditCategoryId(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-[#E5E5E5] bg-white"
+                >
+                  <option value="">Uncategorized (Tanpa Kategori)</option>
+                  {categories
+                    .filter((c) => c.type === editType)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                </select>
+                <div className="flex gap-1.5">
+                  <input
+                    value={editQuickCatName}
+                    onChange={(e) => setEditQuickCatName(e.target.value)}
+                    placeholder="+ Buat kategori baru..."
+                    className="flex-1 px-3 py-1.5 text-xs border border-[#E5E5E5]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!editQuickCatName.trim()) return;
+                      const newId = onQuickCreateCategory(editQuickCatName.trim(), editType);
+                      setEditCategoryId(newId);
+                      setEditQuickCatName('');
+                    }}
+                    className="px-3 py-1.5 text-[11px] font-mono-tech uppercase border border-[#0A0A0A] hover:bg-[#0A0A0A] hover:text-white cursor-pointer"
+                  >
+                    Tambah
+                  </button>
+                </div>
               </div>
               <button
                 type="submit"

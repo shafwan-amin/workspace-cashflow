@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Lock,
   Sparkles,
+  Pencil,
 } from 'lucide-react';
 import { Account, Goal, Transaction } from '../types';
 import {
@@ -31,6 +32,10 @@ interface Props {
     targetAmount: number;
     monthlyIncrementOverride?: number;
   }) => void;
+  onUpdateGoal: (
+    id: string,
+    patch: { title: string; targetAmount: number; monthlyIncrementOverride?: number }
+  ) => void;
   onArchiveGoal: (id: string, archived: boolean) => void;
   onDeleteGoal: (id: string) => void;
 }
@@ -41,6 +46,7 @@ export const GoalsPanel: React.FC<Props> = ({
   transactions,
   showArchived,
   onAddGoal,
+  onUpdateGoal,
   onArchiveGoal,
   onDeleteGoal,
 }) => {
@@ -49,6 +55,11 @@ export const GoalsPanel: React.FC<Props> = ({
   const [title, setTitle] = useState('');
   const [targetAmount, setTargetAmount] = useState('');
   const [monthlyOverride, setMonthlyOverride] = useState('');
+
+  const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editTarget, setEditTarget] = useState('');
+  const [editOverride, setEditOverride] = useState('');
 
   const activeAccounts = accounts.filter((a) => !a.archived);
   const visibleGoals = goals.filter((g) => g.archived === showArchived);
@@ -132,6 +143,22 @@ export const GoalsPanel: React.FC<Props> = ({
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    {!goal.archived && (
+                      <button
+                        onClick={() => {
+                          setEditingGoal(goal);
+                          setEditTitle(goal.title);
+                          setEditTarget(String(goal.targetAmount));
+                          setEditOverride(
+                            goal.monthlyIncrementOverride ? String(goal.monthlyIncrementOverride) : ''
+                          );
+                        }}
+                        className="p-2 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
+                        title="Edit Goal"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       onClick={() => {
                         const actionLabel = goal.archived ? 'pulihkan (restore)' : 'arsipkan';
@@ -263,6 +290,75 @@ export const GoalsPanel: React.FC<Props> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Edit Goal Modal */}
+      {editingGoal && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-md">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
+              <h3 className="text-base font-medium">Edit Goal</h3>
+              <button onClick={() => setEditingGoal(null)} className="p-2 hover:bg-neutral-100 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!editTitle.trim() || !Number(editTarget)) return;
+                onUpdateGoal(editingGoal.id, {
+                  title: editTitle.trim(),
+                  targetAmount: Number(editTarget),
+                  monthlyIncrementOverride: editOverride ? Number(editOverride) : undefined,
+                });
+                setEditingGoal(null);
+              }}
+              className="p-5 space-y-4"
+            >
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                  Nama Goal
+                </label>
+                <input
+                  required
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5]"
+                />
+              </div>
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                  Target Saldo (Rp)
+                </label>
+                <input
+                  required
+                  type="number"
+                  value={editTarget}
+                  onChange={(e) => setEditTarget(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] font-mono-tech"
+                />
+              </div>
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                  Interval Bulanan Opsional (Rp)
+                </label>
+                <input
+                  type="number"
+                  value={editOverride}
+                  onChange={(e) => setEditOverride(e.target.value)}
+                  placeholder="Kosongkan untuk auto historis"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] font-mono-tech"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full py-3 bg-[#0A0A0A] text-white text-sm font-medium cursor-pointer"
+              >
+                Simpan Perubahan Goal
+              </button>
+            </form>
+          </div>
         </div>
       )}
 

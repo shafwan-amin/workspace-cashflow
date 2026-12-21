@@ -15,6 +15,7 @@ export const SEED_STATE: AppState = {
       id: 'ws_personal',
       name: 'Personal & Family',
       code: 'WS_001',
+      themeId: 'editorial-obsidian',
       members: [
         { email: 'amin@gmail.com', name: 'Amin', invitedAt: '2026-10-01T08:00:00Z' },
         { email: 'rama@gmail.com', name: 'Rama', invitedAt: '2026-10-05T09:30:00Z' },
@@ -324,5 +325,12 @@ export const SEED_STATE: AppState = {
       ],
       createdAt: '2026-10-06T08:00:00Z',
     },
+  ],
+  categories: [
+    { id: 'cat_salary', workspaceId: 'ws_personal', name: 'Gaji & Bonus', type: 'in', color: '#10B981', createdAt: '2026-10-01T08:00:00Z' },
+    { id: 'cat_invest', workspaceId: 'ws_personal', name: 'Return Investasi', type: 'in', color: '#2563EB', createdAt: '2026-10-01T08:00:00Z' },
+    { id: 'cat_family', workspaceId: 'ws_personal', name: 'Rumah Tangga', type: 'out', color: '#0A0A0A', createdAt: '2026-10-01T08:00:00Z' },
+    { id: 'cat_bills', workspaceId: 'ws_personal', name: 'Utilitas & Tagihan', type: 'out', color: '#6366F1', createdAt: '2026-10-01T08:00:00Z' },
+    { id: 'cat_edu', workspaceId: 'ws_personal', name: 'Pendidikan', type: 'out', color: '#D97706', createdAt: '2026-10-01T08:00:00Z' },
   ],
 };

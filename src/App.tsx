@@ -3,15 +3,18 @@ import {
   LayoutGrid,
   ArrowLeftRight,
   Target,
+  Tag,
   FileStack,
   Receipt,
   Archive,
   ChevronDown,
   LogOut,
   Layers,
+  Palette,
 } from 'lucide-react';
-import { AppState, BillItem, TemplateItem, Transaction, TransactionType, User } from './types';
+import { AppState, BillItem, Category, TemplateItem, Transaction, TransactionType, User } from './types';
 import { SEED_STATE } from './store/seed';
+import { getThemeById } from './themes';
 import {
   computeAccountBalance,
   currentMonthISO,
@@ -21,17 +24,20 @@ import {
 import { GmailLoginScreen } from './components/GmailLoginScreen';
 import { WorkspaceModal } from './components/WorkspaceModal';
 import { FuturisticPieChart } from './components/FuturisticPieChart';
+import { CategoryDistributionChart } from './components/CategoryDistributionChart';
 import { AccountsPanel } from './components/AccountsPanel';
 import { GoalsPanel } from './components/GoalsPanel';
 import { TransactionsPanel } from './components/TransactionsPanel';
+import { CategoriesPanel } from './components/CategoriesPanel';
 import { TemplatesPanel } from './components/TemplatesPanel';
 import { BillsPanel } from './components/BillsPanel';
 import { MoveModal } from './components/MoveModal';
+import { ThemeModal } from './components/ThemeModal';
 
 const STORAGE_KEY = 'halden_workspace_cashflow_v2';
 const SYNC_API_URL = 'https://workspace-cashflow-mcp.frametip-web.workers.dev/api/state';
 
-type TabKey = 'overview' | 'cashflow' | 'goals' | 'templates' | 'bills';
+type TabKey = 'overview' | 'cashflow' | 'goals' | 'categories' | 'templates' | 'bills';
 
 function loadState(): AppState {
   try {
@@ -50,6 +56,8 @@ export function App() {
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [wsModalOpen, setWsModalOpen] = useState(false);
   const [moveModalOpen, setMoveModalOpen] = useState(false);
+  const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [previewThemeId, setPreviewThemeId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const syncReadyRef = useRef(false);
   const skipNextPushRef = useRef(false);
@@ -118,6 +126,10 @@ export function App() {
                 ...prev.billGroups.filter((b) => otherWsIds.has(b.workspaceId)),
                 ...(remote.billGroups ?? []),
               ],
+              categories: [
+                ...(prev.categories ?? []).filter((c) => otherWsIds.has(c.workspaceId)),
+                ...(remote.categories ?? []),
+              ],
             };
           });
         } else {
@@ -136,6 +148,7 @@ export function App() {
               goals: state.goals,
               templates: state.templates,
               billGroups: state.billGroups,
+              categories: state.categories ?? [],
             }),
           });
         }
@@ -179,6 +192,7 @@ export function App() {
           goals: state.goals,
           templates: state.templates,
           billGroups: state.billGroups,
+          categories: state.categories ?? [],
         }),
       }).catch(() => {});
     }, 350);
@@ -194,6 +208,7 @@ export function App() {
     state.goals,
     state.templates,
     state.billGroups,
+    state.categories,
   ]);
 
   const notify = (msg: string) => {
@@ -240,6 +255,27 @@ export function App() {
     () => state.billGroups.filter((b) => b.workspaceId === activeWorkspaceId),
     [state.billGroups, activeWorkspaceId]
   );
+  const wsCategories = useMemo(
+    () => (state.categories ?? []).filter((c) => c.workspaceId === activeWorkspaceId),
+    [state.categories, activeWorkspaceId]
+  );
+
+  const savedThemeId = activeWorkspace?.themeId ?? 'editorial-obsidian';
+  const activeTheme = useMemo(
+    () => getThemeById(previewThemeId ?? savedThemeId),
+    [previewThemeId, savedThemeId]
+  );
+
+  useEffect(() => {
+    const root = document.documentElement.style;
+    root.setProperty('--theme-bg', activeTheme.bg);
+    root.setProperty('--theme-surface', activeTheme.surface);
+    root.setProperty('--theme-text', activeTheme.text);
+    root.setProperty('--theme-muted', activeTheme.muted);
+    root.setProperty('--theme-border', activeTheme.border);
+    root.setProperty('--theme-accent', activeTheme.accent);
+    root.setProperty('--theme-accent-fg', activeTheme.accentFg);
+  }, [activeTheme]);
 
   // Sync highestReachedMilestone whenever account balances grow
   useEffect(() => {
@@ -493,9 +529,29 @@ export function App() {
     notify(`Move berhasil: OUT di ${fromAcc.name} & IN di ${toAcc.name}`);
   };
 
+  const handleAddCategory = (name: string, type: TransactionType, color = '#0A0A0A'): string => {
+    if (!activeWorkspaceId) return '';
+    const newId = uid('cat');
+    const newCat: Category = {
+      id: newId,
+      workspaceId: activeWorkspaceId,
+      name,
+      type,
+      color,
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({
+      ...prev,
+      categories: [...(prev.categories ?? []), newCat],
+    }));
+    notify(`Kategori "${name}" ditambahkan`);
+    return newId;
+  };
+
   const handleAddTransaction = (data: {
     accountId: string;
     parentId: string | null;
+    categoryId?: string | null;
     title: string;
     type: TransactionType;
     amount: number;
@@ -511,6 +567,7 @@ export function App() {
       workspaceId: activeWorkspaceId,
       accountId: data.accountId,
       parentId: data.parentId,
+      categoryId: data.categoryId ?? null,
       title: data.title,
       type: data.type,
       amount: data.amount,
@@ -576,7 +633,7 @@ export function App() {
 
   const handleUpdateTransaction = (
     id: string,
-    patch: { title: string; type: TransactionType; amount: number; notes?: string }
+    patch: { title: string; type: TransactionType; amount: number; categoryId?: string | null; notes?: string }
   ) => {
     const nowIso = new Date().toISOString();
     setState((prev) => ({
@@ -587,6 +644,7 @@ export function App() {
           ...t,
           title: patch.title,
           type: patch.type,
+          categoryId: patch.categoryId ?? null,
           amount: patch.amount,
           notes: patch.notes,
           logs: [...t.logs, { id: uid('log'), action: 'updated', by: actorName, at: nowIso }],
@@ -772,12 +830,13 @@ export function App() {
     { key: 'overview', label: 'Overview', icon: <LayoutGrid className="w-4 h-4" /> },
     { key: 'cashflow', label: 'Cashflow', icon: <ArrowLeftRight className="w-4 h-4" /> },
     { key: 'goals', label: 'Goals', icon: <Target className="w-4 h-4" /> },
+    { key: 'categories', label: 'Kategori', icon: <Tag className="w-4 h-4" /> },
     { key: 'templates', label: 'Templates', icon: <FileStack className="w-4 h-4" /> },
     { key: 'bills', label: 'Tagihan', icon: <Receipt className="w-4 h-4" /> },
   ];
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-[#0A0A0A] pb-24 md:pb-12">
+    <div className="theme-app min-h-screen bg-[#FAFAFA] text-[#0A0A0A] pb-24 md:pb-12">
       {/* Top Architectural Header (Mobile-first compact -> Desktop spacious) */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#E5E5E5]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-2">
@@ -815,6 +874,17 @@ export function App() {
 
           {/* Right Utilities */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => {
+                setPreviewThemeId(savedThemeId);
+                setThemeModalOpen(true);
+              }}
+              title="Ganti Tema Warna Workspace"
+              className="px-2.5 py-1.5 text-[11px] font-mono-tech uppercase border border-[#E5E5E5] bg-white text-[#737373] hover:text-[#0A0A0A] flex items-center gap-1 cursor-pointer"
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Tema</span>
+            </button>
             <button
               onClick={() => setShowArchived((v) => !v)}
               title="Toggle Archived View"
@@ -859,6 +929,7 @@ export function App() {
                 setActiveTab('cashflow');
               }}
             />
+            <CategoryDistributionChart transactions={wsTransactions} categories={wsCategories} />
             <AccountsPanel
               accounts={wsAccounts}
               transactions={wsTransactions}
@@ -902,9 +973,11 @@ export function App() {
             onSelectAccount={setSelectedAccountId}
             transactions={wsTransactions}
             billGroups={wsBillGroups}
+            categories={wsCategories}
             showArchived={showArchived}
             checklistLevels={state.checklistLevels ?? {}}
             onToggleLevelChecklist={handleToggleLevelChecklist}
+            onQuickCreateCategory={(name, type) => handleAddCategory(name, type)}
             onAddTransaction={handleAddTransaction}
             onAddBillTransactions={handleAddBillTransactions}
             onUpdateTransaction={handleUpdateTransaction}
@@ -946,6 +1019,13 @@ export function App() {
               }));
               notify(`Goal "${data.title}" ditambahkan`);
             }}
+            onUpdateGoal={(id, patch) => {
+              setState((p) => ({
+                ...p,
+                goals: p.goals.map((g) => (g.id === id ? { ...g, ...patch } : g)),
+              }));
+              notify('Goal diperbarui');
+            }}
             onArchiveGoal={(id, archived) =>
               setState((p) => ({
                 ...p,
@@ -955,6 +1035,32 @@ export function App() {
             onDeleteGoal={(id) =>
               setState((p) => ({ ...p, goals: p.goals.filter((g) => g.id !== id) }))
             }
+          />
+        )}
+
+        {activeTab === 'categories' && (
+          <CategoriesPanel
+            categories={wsCategories}
+            onAddCategory={(name, type, color) => handleAddCategory(name, type, color)}
+            onUpdateCategory={(id, name, type, color) => {
+              setState((p) => ({
+                ...p,
+                categories: (p.categories ?? []).map((c) =>
+                  c.id === id ? { ...c, name, type, color } : c
+                ),
+              }));
+              notify('Kategori diperbarui');
+            }}
+            onDeleteCategory={(id) => {
+              setState((p) => ({
+                ...p,
+                categories: (p.categories ?? []).filter((c) => c.id !== id),
+                transactions: p.transactions.map((t) =>
+                  t.categoryId === id ? { ...t, categoryId: null } : t
+                ),
+              }));
+              notify('Kategori dihapus');
+            }}
           />
         )}
 
@@ -1016,7 +1122,7 @@ export function App() {
       </main>
 
       {/* Mobile-First Bottom Sticky Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E5E5E5] grid grid-cols-5">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E5E5E5] grid grid-cols-6">
         {navItems.map((n) => {
           const active = activeTab === n.key;
           return (
@@ -1051,6 +1157,30 @@ export function App() {
         onClose={() => setMoveModalOpen(false)}
         accounts={wsAccounts}
         onMove={handleMove}
+      />
+
+      <ThemeModal
+        open={themeModalOpen}
+        savedThemeId={savedThemeId}
+        previewThemeId={previewThemeId ?? savedThemeId}
+        onSelectPreview={(id) => setPreviewThemeId(id)}
+        onApply={(id) => {
+          if (activeWorkspaceId) {
+            setState((p) => ({
+              ...p,
+              workspaces: p.workspaces.map((w) =>
+                w.id === activeWorkspaceId ? { ...w, themeId: id } : w
+              ),
+            }));
+          }
+          setPreviewThemeId(null);
+          setThemeModalOpen(false);
+          notify('Tema workspace diterapkan');
+        }}
+        onClose={() => {
+          setPreviewThemeId(null);
+          setThemeModalOpen(false);
+        }}
       />
 
       {/* Toast Notification */}

@@ -18,6 +18,7 @@ export interface Workspace {
   id: string;
   name: string;
   code: string;
+  themeId?: string;
   members: WorkspaceMember[];
   createdAt: string;
 }
@@ -51,11 +52,21 @@ export interface TransactionLog {
   at: string; // ISO string
 }
 
+export interface Category {
+  id: string;
+  workspaceId: string;
+  name: string;
+  type: TransactionType;
+  color: string;
+  createdAt: string;
+}
+
 export interface Transaction {
   id: string;
   workspaceId: string;
   accountId: string;
   parentId: string | null; // null = top-level, otherwise nested inside parent transaction
+  categoryId?: string | null;
   title: string;
   type: TransactionType;
   amount: number;
@@ -142,4 +153,5 @@ export interface AppState {
   goals: Goal[];
   templates: TransactionTemplate[];
   billGroups: BillGroup[];
+  categories?: Category[];
 }
