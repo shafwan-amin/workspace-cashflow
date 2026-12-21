@@ -111,8 +111,9 @@ export interface ComputedMilestone {
 export interface TemplateItem {
   id: string;
   title: string;
-  type: TransactionType;
+  type: 'in' | 'out';
   amount: number;
+  categoryId?: string | null;
   checklistEnabled: boolean;
   children?: TemplateItem[];
 }

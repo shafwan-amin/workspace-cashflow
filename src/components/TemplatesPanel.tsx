@@ -1,12 +1,96 @@
 import React, { useState } from 'react';
 import { Plus, Play, Trash2, FolderTree, X, Pencil } from 'lucide-react';
-import { Account, TemplateItem, Transaction, TransactionTemplate, TransactionType } from '../types';
+import { Account, Category, TemplateItem, Transaction, TransactionTemplate, TransactionType } from '../types';
 import { formatIDR, uid } from '../utils/format';
+
+interface DraftItem {
+  id: string;
+  title: string;
+  type: TransactionType;
+  amount: string;
+  categoryId: string;
+  checklistEnabled: boolean;
+  children: DraftItem[];
+}
+
+function emptyDraft(): DraftItem {
+  return {
+    id: uid('ti'),
+    title: '',
+    type: 'out',
+    amount: '',
+    categoryId: '',
+    checklistEnabled: false,
+    children: [],
+  };
+}
+
+function fromTemplateItems(items: TemplateItem[]): DraftItem[] {
+  return items.map((it) => ({
+    id: it.id,
+    title: it.title,
+    type: it.type,
+    amount: String(it.amount),
+    categoryId: it.categoryId ?? '',
+    checklistEnabled: it.checklistEnabled,
+    children: it.children ? fromTemplateItems(it.children) : [],
+  }));
+}
+
+function toTemplateItems(items: DraftItem[]): TemplateItem[] {
+  return items
+    .filter((d) => d.title.trim() && Number(d.amount) > 0)
+    .map((d) => {
+      const children = toTemplateItems(d.children);
+      return {
+        id: d.id || uid('ti'),
+        title: d.title.trim(),
+        type: d.type,
+        amount: Number(d.amount),
+        categoryId: d.categoryId || null,
+        checklistEnabled: d.checklistEnabled,
+        ...(children.length > 0 ? { children } : {}),
+      };
+    });
+}
+
+function updateItemById(
+  list: DraftItem[],
+  id: string,
+  updater: (item: DraftItem) => DraftItem
+): DraftItem[] {
+  return list.map((it) => {
+    if (it.id === id) return updater(it);
+    if (it.children.length > 0) {
+      return { ...it, children: updateItemById(it.children, id, updater) };
+    }
+    return it;
+  });
+}
+
+function removeItemById(list: DraftItem[], id: string): DraftItem[] {
+  return list
+    .filter((it) => it.id !== id)
+    .map((it) => ({ ...it, children: removeItemById(it.children, id) }));
+}
+
+function addChildById(list: DraftItem[], parentId: string): DraftItem[] {
+  return list.map((it) => {
+    if (it.id === parentId) {
+      return { ...it, children: [...it.children, emptyDraft()] };
+    }
+    if (it.children.length > 0) {
+      return { ...it, children: addChildById(it.children, parentId) };
+    }
+    return it;
+  });
+}
 
 interface Props {
   templates: TransactionTemplate[];
   accounts: Account[];
   transactions: Transaction[];
+  categories: Category[];
   onAddTemplate: (name: string, description: string, items: TemplateItem[]) => void;
   onUpdateTemplate: (id: string, name: string, description: string, items: TemplateItem[]) => void;
   onDeleteTemplate: (id: string) => void;
@@ -21,6 +105,7 @@ export const TemplatesPanel: React.FC<Props> = ({
   templates,
   accounts,
   transactions,
+  categories,
   onAddTemplate,
   onUpdateTemplate,
   onDeleteTemplate,
@@ -33,35 +118,19 @@ export const TemplatesPanel: React.FC<Props> = ({
   const [editingTpl, setEditingTpl] = useState<TransactionTemplate | null>(null);
   const [tplName, setTplName] = useState('');
   const [tplDesc, setTplDesc] = useState('');
-  const [draftItems, setDraftItems] = useState<
-    Array<{
-      id?: string;
-      title: string;
-      type: TransactionType;
-      amount: string;
-      checklistEnabled: boolean;
-      children?: TemplateItem[];
-    }>
-  >([{ title: '', type: 'out', amount: '', checklistEnabled: false }]);
+  const [draftItems, setDraftItems] = useState<DraftItem[]>([emptyDraft()]);
 
   // Apply template state
   const [applyingTpl, setApplyingTpl] = useState<TransactionTemplate | null>(null);
   const [targetAccountId, setTargetAccountId] = useState('');
   const [targetParentId, setTargetParentId] = useState<string>('');
-  const [editableItems, setEditableItems] = useState<TemplateItem[]>([]);
-
-  const openApply = (tpl: TransactionTemplate) => {
-    setApplyingTpl(tpl);
-    setTargetAccountId(activeAccounts[0]?.id ?? '');
-    setTargetParentId('');
-    setEditableItems(JSON.parse(JSON.stringify(tpl.items)));
-  };
+  const [applyDrafts, setApplyDrafts] = useState<DraftItem[]>([]);
 
   const openCreate = () => {
     setEditingTpl(null);
     setTplName('');
     setTplDesc('');
-    setDraftItems([{ title: '', type: 'out', amount: '', checklistEnabled: false }]);
+    setDraftItems([emptyDraft()]);
     setCreateOpen(true);
   };
 
@@ -69,32 +138,21 @@ export const TemplatesPanel: React.FC<Props> = ({
     setEditingTpl(tpl);
     setTplName(tpl.name);
     setTplDesc(tpl.description ?? '');
-    setDraftItems(
-      tpl.items.map((it) => ({
-        id: it.id,
-        title: it.title,
-        type: it.type,
-        amount: String(it.amount),
-        checklistEnabled: it.checklistEnabled,
-        children: it.children,
-      }))
-    );
+    setDraftItems(tpl.items.length > 0 ? fromTemplateItems(tpl.items) : [emptyDraft()]);
     setCreateOpen(true);
+  };
+
+  const openApply = (tpl: TransactionTemplate) => {
+    setApplyingTpl(tpl);
+    setTargetAccountId(activeAccounts[0]?.id ?? '');
+    setTargetParentId('');
+    setApplyDrafts(fromTemplateItems(tpl.items));
   };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!tplName.trim()) return;
-    const valid: TemplateItem[] = draftItems
-      .filter((d) => d.title.trim() && Number(d.amount) > 0)
-      .map((d) => ({
-        id: d.id || uid('ti'),
-        title: d.title.trim(),
-        type: d.type,
-        amount: Number(d.amount),
-        checklistEnabled: d.checklistEnabled,
-        children: d.children,
-      }));
+    const valid = toTemplateItems(draftItems);
     if (valid.length === 0) return;
     if (editingTpl) {
       onUpdateTemplate(editingTpl.id, tplName.trim(), tplDesc.trim(), valid);
@@ -104,11 +162,10 @@ export const TemplatesPanel: React.FC<Props> = ({
     setEditingTpl(null);
     setTplName('');
     setTplDesc('');
-    setDraftItems([{ title: '', type: 'out', amount: '', checklistEnabled: false }]);
+    setDraftItems([emptyDraft()]);
     setCreateOpen(false);
   };
 
-  // Build folder options for chosen account (Root + all active transactions as nested folders)
   const accountTxs = transactions.filter(
     (t) => t.accountId === targetAccountId && !t.archived
   );
@@ -124,6 +181,124 @@ export const TemplatesPanel: React.FC<Props> = ({
     }
     return parts.join(' / ');
   };
+
+  const renderPreviewItems = (items: TemplateItem[], depth = 0): React.ReactNode =>
+    items.map((item) => (
+      <div key={item.id} className={depth > 0 ? 'pl-3 mt-1 border-l border-[#E5E5E5] text-[#737373]' : 'text-xs'}>
+        <div className="flex items-center justify-between text-xs">
+          <span className={depth === 0 ? 'font-medium' : ''}>
+            {depth > 0 ? '↳ ' : ''}[{item.type.toUpperCase()}] {item.title}
+          </span>
+          <span className="font-mono-tech">{formatIDR(item.amount)}</span>
+        </div>
+        {item.children && item.children.length > 0 && renderPreviewItems(item.children, depth + 1)}
+      </div>
+    ));
+
+  const renderDraftEditor = (
+    items: DraftItem[],
+    setItems: React.Dispatch<React.SetStateAction<DraftItem[]>>,
+    depth = 0,
+    allowAddSub = true
+  ): React.ReactNode =>
+    items.map((it) => (
+      <div
+        key={it.id}
+        className={`p-3 border border-[#E5E5E5] space-y-2 ${
+          depth > 0 ? 'ml-4 border-l-2 border-l-[#0A0A0A] bg-white' : 'bg-[#FAFAFA]'
+        }`}
+      >
+        <div className="grid grid-cols-12 gap-2">
+          <select
+            value={it.type}
+            onChange={(e) =>
+              setItems((p) =>
+                updateItemById(p, it.id, (x) => ({ ...x, type: e.target.value as TransactionType }))
+              )
+            }
+            className="col-span-3 px-2 py-2 text-xs border border-[#E5E5E5] bg-white font-mono-tech uppercase"
+          >
+            <option value="out">OUT</option>
+            <option value="in">IN</option>
+          </select>
+          <input
+            required
+            value={it.title}
+            onChange={(e) =>
+              setItems((p) => updateItemById(p, it.id, (x) => ({ ...x, title: e.target.value })))
+            }
+            placeholder={depth > 0 ? 'Judul sub-transaksi' : 'Judul transaksi'}
+            className="col-span-5 px-2.5 py-2 text-sm border border-[#E5E5E5] bg-white"
+          />
+          <input
+            required
+            type="number"
+            value={it.amount}
+            onChange={(e) =>
+              setItems((p) => updateItemById(p, it.id, (x) => ({ ...x, amount: e.target.value })))
+            }
+            placeholder="Nominal"
+            className="col-span-4 px-2.5 py-2 text-sm border border-[#E5E5E5] bg-white font-mono-tech"
+          />
+        </div>
+        <select
+          value={it.categoryId}
+          onChange={(e) =>
+            setItems((p) => updateItemById(p, it.id, (x) => ({ ...x, categoryId: e.target.value })))
+          }
+          className="w-full px-2.5 py-1.5 text-xs border border-[#E5E5E5] bg-white"
+        >
+          <option value="">Kategori: Uncategorized (Opsional)</option>
+          {categories
+            .filter((c) => c.type === it.type)
+            .map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+        </select>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="flex items-center gap-2 text-xs text-[#737373] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={it.checklistEnabled}
+              onChange={(e) =>
+                setItems((p) =>
+                  updateItemById(p, it.id, (x) => ({ ...x, checklistEnabled: e.target.checked }))
+                )
+              }
+              className="accent-[#0A0A0A]"
+            />
+            <span>Checklist Mode</span>
+          </label>
+          <div className="flex items-center gap-2">
+            {allowAddSub && (
+              <button
+                type="button"
+                onClick={() => setItems((p) => addChildById(p, it.id))}
+                className="text-[11px] font-mono-tech px-2 py-0.5 border border-[#E5E5E5] bg-white hover:border-[#0A0A0A] cursor-pointer"
+              >
+                + Sub Item
+              </button>
+            )}
+            {(depth > 0 || items.length > 1) && (
+              <button
+                type="button"
+                onClick={() => setItems((p) => removeItemById(p, it.id))}
+                className="text-[11px] font-mono-tech text-red-600 hover:underline cursor-pointer"
+              >
+                Hapus
+              </button>
+            )}
+          </div>
+        </div>
+        {it.children.length > 0 && (
+          <div className="space-y-2 pt-1">
+            {renderDraftEditor(it.children, setItems, depth + 1, allowAddSub)}
+          </div>
+        )}
+      </div>
+    ));
 
   return (
     <section className="space-y-5">
@@ -181,26 +356,7 @@ export const TemplatesPanel: React.FC<Props> = ({
                 </div>
 
                 <div className="mt-3 space-y-1.5 border-t border-[#E5E5E5] pt-3">
-                  {tpl.items.map((item) => (
-                    <div key={item.id} className="text-xs">
-                      <div className="flex items-center justify-between">
-                        <span className="font-medium">
-                          [{item.type.toUpperCase()}] {item.title}
-                        </span>
-                        <span className="font-mono-tech">{formatIDR(item.amount)}</span>
-                      </div>
-                      {item.children && item.children.length > 0 && (
-                        <div className="pl-3 mt-1 space-y-0.5 border-l border-[#E5E5E5] text-[#737373]">
-                          {item.children.map((ch) => (
-                            <div key={ch.id} className="flex items-center justify-between">
-                              <span>↳ {ch.title}</span>
-                              <span className="font-mono-tech">{formatIDR(ch.amount)}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                  {renderPreviewItems(tpl.items)}
                 </div>
               </div>
 
@@ -217,10 +373,10 @@ export const TemplatesPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Create Template Modal */}
+      {/* Create / Edit Template Modal (supports unlimited nested sub-transactions) */}
       {createOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-lg max-h-[92vh] overflow-y-auto">
+          <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-xl max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
               <h3 className="text-base font-medium">
                 {editingTpl ? 'Edit Template Transaksi' : 'Buat Template Transaksi'}
@@ -259,91 +415,18 @@ export const TemplatesPanel: React.FC<Props> = ({
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="font-mono-tech text-[10px] uppercase text-[#737373]">
-                    Daftar Item Transaksi
+                    Daftar Item & Sub-Transaksi
                   </span>
                   <button
                     type="button"
-                    onClick={() =>
-                      setDraftItems((p) => [
-                        ...p,
-                        { title: '', type: 'out', amount: '', checklistEnabled: false },
-                      ])
-                    }
+                    onClick={() => setDraftItems((p) => [...p, emptyDraft()])}
                     className="font-mono-tech text-[10px] uppercase px-2 py-1 border border-[#0A0A0A] cursor-pointer"
                   >
                     + Item
                   </button>
                 </div>
 
-                {draftItems.map((it, idx) => (
-                  <div key={idx} className="p-3 border border-[#E5E5E5] bg-[#FAFAFA] space-y-2">
-                    <div className="grid grid-cols-12 gap-2">
-                      <select
-                        value={it.type}
-                        onChange={(e) =>
-                          setDraftItems((p) =>
-                            p.map((x, i) =>
-                              i === idx ? { ...x, type: e.target.value as TransactionType } : x
-                            )
-                          )
-                        }
-                        className="col-span-3 px-2 py-2 text-xs border border-[#E5E5E5] bg-white font-mono-tech uppercase"
-                      >
-                        <option value="out">OUT</option>
-                        <option value="in">IN</option>
-                      </select>
-                      <input
-                        required
-                        value={it.title}
-                        onChange={(e) =>
-                          setDraftItems((p) =>
-                            p.map((x, i) => (i === idx ? { ...x, title: e.target.value } : x))
-                          )
-                        }
-                        placeholder="Judul transaksi"
-                        className="col-span-5 px-2.5 py-2 text-sm border border-[#E5E5E5] bg-white"
-                      />
-                      <input
-                        required
-                        type="number"
-                        value={it.amount}
-                        onChange={(e) =>
-                          setDraftItems((p) =>
-                            p.map((x, i) => (i === idx ? { ...x, amount: e.target.value } : x))
-                          )
-                        }
-                        placeholder="Nominal"
-                        className="col-span-4 px-2.5 py-2 text-sm border border-[#E5E5E5] bg-white font-mono-tech"
-                      />
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <label className="flex items-center gap-2 text-xs text-[#737373] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={it.checklistEnabled}
-                          onChange={(e) =>
-                            setDraftItems((p) =>
-                              p.map((x, i) =>
-                                i === idx ? { ...x, checklistEnabled: e.target.checked } : x
-                              )
-                            )
-                          }
-                          className="accent-[#0A0A0A]"
-                        />
-                        <span>Aktifkan Checklist Mode</span>
-                      </label>
-                      {draftItems.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => setDraftItems((p) => p.filter((_, i) => i !== idx))}
-                          className="text-[11px] font-mono-tech text-red-600 hover:underline cursor-pointer"
-                        >
-                          Hapus Item
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                {renderDraftEditor(draftItems, setDraftItems, 0, true)}
               </div>
 
               <button
@@ -357,10 +440,10 @@ export const TemplatesPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Apply Template Modal */}
+      {/* Apply Template Modal (supports editing nested sub-transactions before apply) */}
       {applyingTpl && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-lg max-h-[92vh] overflow-y-auto">
+          <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-xl max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
               <div>
                 <p className="font-mono-tech text-[10px] uppercase tracking-widest text-[#737373]">
@@ -415,36 +498,14 @@ export const TemplatesPanel: React.FC<Props> = ({
 
               <div className="space-y-2">
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373]">
-                  3. Sesuaikan Nominal / Judul Sebelum Apply
+                  3. Sesuaikan Item & Sub-Transaksi Sebelum Apply
                 </label>
-                {editableItems.map((it, idx) => (
-                  <div key={it.id} className="grid grid-cols-12 gap-2">
-                    <input
-                      value={it.title}
-                      onChange={(e) =>
-                        setEditableItems((prev) =>
-                          prev.map((x, i) => (i === idx ? { ...x, title: e.target.value } : x))
-                        )
-                      }
-                      className="col-span-7 px-3 py-2 text-sm border border-[#E5E5E5]"
-                    />
-                    <input
-                      type="number"
-                      value={it.amount}
-                      onChange={(e) =>
-                        setEditableItems((prev) =>
-                          prev.map((x, i) => (i === idx ? { ...x, amount: Number(e.target.value) } : x))
-                        )
-                      }
-                      className="col-span-5 px-3 py-2 text-sm border border-[#E5E5E5] font-mono-tech"
-                    />
-                  </div>
-                ))}
+                {renderDraftEditor(applyDrafts, setApplyDrafts, 0, true)}
               </div>
 
               <button
                 onClick={() => {
-                  onApplyTemplate(targetAccountId, targetParentId || null, editableItems);
+                  onApplyTemplate(targetAccountId, targetParentId || null, toTemplateItems(applyDrafts));
                   setApplyingTpl(null);
                 }}
                 className="w-full py-3 bg-[#0A0A0A] text-white text-sm font-medium hover:bg-neutral-800 cursor-pointer"

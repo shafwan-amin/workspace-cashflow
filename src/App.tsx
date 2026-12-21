@@ -836,6 +836,7 @@ export function App() {
           workspaceId: activeWorkspaceId,
           accountId,
           parentId: pId,
+          categoryId: item.categoryId ?? null,
           title: item.title,
           type: item.type,
           amount: item.amount,
@@ -1114,6 +1115,7 @@ export function App() {
             templates={wsTemplates}
             accounts={wsAccounts}
             transactions={wsTransactions}
+            categories={wsCategories}
             onAddTemplate={(name, description, items) => {
               if (!activeWorkspaceId) return;
               setState((p) => ({
