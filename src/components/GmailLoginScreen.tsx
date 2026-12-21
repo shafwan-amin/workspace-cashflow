@@ -8,16 +8,16 @@ interface Props {
 
 const DEMO_USERS: User[] = [
   {
-    id: 'usr_shafwan',
-    name: 'Shafwan Amin',
-    email: 'shafwan.amin@gmail.com',
-    avatarInitials: 'SA',
+    id: 'usr_amin',
+    name: 'Amin',
+    email: 'amin@gmail.com',
+    avatarInitials: 'AM',
   },
   {
-    id: 'usr_nadia',
-    name: 'Nadia Putri',
-    email: 'nadia.putri@gmail.com',
-    avatarInitials: 'NP',
+    id: 'usr_rama',
+    name: 'Rama',
+    email: 'rama@gmail.com',
+    avatarInitials: 'RM',
   },
 ];
 

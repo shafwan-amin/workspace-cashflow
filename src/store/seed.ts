@@ -3,7 +3,8 @@ import { AppState } from '../types';
 export const SEED_STATE: AppState = {
   currentUser: null,
   latestWorkspaceByEmail: {
-    'shafwan.amin@gmail.com': 'ws_personal',
+    'amin@gmail.com': 'ws_personal',
+    'rama@gmail.com': 'ws_personal',
   },
   workspaces: [
     {
@@ -11,8 +12,8 @@ export const SEED_STATE: AppState = {
       name: 'Personal & Family',
       code: 'WS_001',
       members: [
-        { email: 'shafwan.amin@gmail.com', name: 'Shafwan Amin', invitedAt: '2026-10-01T08:00:00Z' },
-        { email: 'nadia.putri@gmail.com', name: 'Nadia Putri', invitedAt: '2026-10-05T09:30:00Z' },
+        { email: 'amin@gmail.com', name: 'Amin', invitedAt: '2026-10-01T08:00:00Z' },
+        { email: 'rama@gmail.com', name: 'Rama', invitedAt: '2026-10-05T09:30:00Z' },
       ],
       createdAt: '2026-10-01T08:00:00Z',
     },
@@ -21,7 +22,8 @@ export const SEED_STATE: AppState = {
       name: 'Halden Studio Ops',
       code: 'WS_002',
       members: [
-        { email: 'shafwan.amin@gmail.com', name: 'Shafwan Amin', invitedAt: '2026-11-01T10:00:00Z' },
+        { email: 'amin@gmail.com', name: 'Amin', invitedAt: '2026-11-01T10:00:00Z' },
+        { email: 'rama@gmail.com', name: 'Rama', invitedAt: '2026-11-02T10:00:00Z' },
       ],
       createdAt: '2026-11-01T10:00:00Z',
     },
@@ -121,7 +123,7 @@ export const SEED_STATE: AppState = {
       month: '2026-10',
       date: '2026-10-25',
       archived: false,
-      logs: [{ id: 'log_1', action: 'created', by: 'Shafwan Amin', at: '2026-10-25T09:00:00Z' }],
+      logs: [{ id: 'log_1', action: 'created', by: 'Amin', at: '2026-10-25T09:00:00Z' }],
       createdAt: '2026-10-25T09:00:00Z',
     },
     {
@@ -137,7 +139,7 @@ export const SEED_STATE: AppState = {
       month: '2026-11',
       date: '2026-11-25',
       archived: false,
-      logs: [{ id: 'log_2', action: 'created', by: 'Shafwan Amin', at: '2026-11-25T09:00:00Z' }],
+      logs: [{ id: 'log_2', action: 'created', by: 'Amin', at: '2026-11-25T09:00:00Z' }],
       createdAt: '2026-11-25T09:00:00Z',
     },
     // Top-level BCA transactions
@@ -154,7 +156,7 @@ export const SEED_STATE: AppState = {
       month: '2026-12',
       date: '2026-12-01',
       archived: false,
-      logs: [{ id: 'log_3', action: 'created', by: 'Shafwan Amin', at: '2026-12-01T08:15:00Z' }],
+      logs: [{ id: 'log_3', action: 'created', by: 'Amin', at: '2026-12-01T08:15:00Z' }],
       createdAt: '2026-12-01T08:15:00Z',
     },
     {
@@ -171,7 +173,7 @@ export const SEED_STATE: AppState = {
       month: '2026-12',
       date: '2026-12-02',
       archived: false,
-      logs: [{ id: 'log_4', action: 'created', by: 'Shafwan Amin', at: '2026-12-02T10:00:00Z' }],
+      logs: [{ id: 'log_4', action: 'created', by: 'Amin', at: '2026-12-02T10:00:00Z' }],
       createdAt: '2026-12-02T10:00:00Z',
     },
     // Sub-transactions inside Monthly Family Budget (with Checklist ON!)
@@ -189,8 +191,8 @@ export const SEED_STATE: AppState = {
       date: '2026-12-03',
       archived: false,
       logs: [
-        { id: 'log_5', action: 'created', by: 'Shafwan Amin', at: '2026-12-02T10:05:00Z' },
-        { id: 'log_6', action: 'marked as done', by: 'Nadia Putri', at: '2026-12-03T14:20:00Z' },
+        { id: 'log_5', action: 'created', by: 'Amin', at: '2026-12-02T10:05:00Z' },
+        { id: 'log_6', action: 'marked as done', by: 'Rama', at: '2026-12-03T14:20:00Z' },
       ],
       createdAt: '2026-12-02T10:05:00Z',
     },
@@ -209,8 +211,8 @@ export const SEED_STATE: AppState = {
       date: '2026-12-03',
       archived: false,
       logs: [
-        { id: 'log_6b', action: 'created', by: 'Nadia Putri', at: '2026-12-03T14:25:00Z' },
-        { id: 'log_6c', action: 'marked as done', by: 'Nadia Putri', at: '2026-12-03T14:25:00Z' },
+        { id: 'log_6b', action: 'created', by: 'Rama', at: '2026-12-03T14:25:00Z' },
+        { id: 'log_6c', action: 'marked as done', by: 'Rama', at: '2026-12-03T14:25:00Z' },
       ],
       createdAt: '2026-12-03T14:25:00Z',
     },
@@ -227,7 +229,7 @@ export const SEED_STATE: AppState = {
       month: '2026-12',
       date: null,
       archived: false,
-      logs: [{ id: 'log_7', action: 'created', by: 'Shafwan Amin', at: '2026-12-02T10:06:00Z' }],
+      logs: [{ id: 'log_7', action: 'created', by: 'Amin', at: '2026-12-02T10:06:00Z' }],
       createdAt: '2026-12-02T10:06:00Z',
     },
     {
@@ -243,7 +245,7 @@ export const SEED_STATE: AppState = {
       month: '2026-12',
       date: null,
       archived: false,
-      logs: [{ id: 'log_8', action: 'created', by: 'Shafwan Amin', at: '2026-12-02T10:08:00Z' }],
+      logs: [{ id: 'log_8', action: 'created', by: 'Amin', at: '2026-12-02T10:08:00Z' }],
       createdAt: '2026-12-02T10:08:00Z',
     },
   ],

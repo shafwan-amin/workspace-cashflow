@@ -28,7 +28,7 @@ import { TemplatesPanel } from './components/TemplatesPanel';
 import { BillsPanel } from './components/BillsPanel';
 import { MoveModal } from './components/MoveModal';
 
-const STORAGE_KEY = 'halden_workspace_cashflow_v1';
+const STORAGE_KEY = 'halden_workspace_cashflow_v2';
 
 type TabKey = 'overview' | 'cashflow' | 'goals' | 'templates' | 'bills';
 
