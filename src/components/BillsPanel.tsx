@@ -1,27 +1,42 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, Receipt, Calendar, X, CheckCircle2, Circle } from 'lucide-react';
-import { BillGroup, BillItem } from '../types';
+import { Plus, Trash2, Receipt, Calendar, X, CheckCircle2, Circle, CheckSquare } from 'lucide-react';
+import { Account, BillGroup, BillItem } from '../types';
 import { currentMonthISO, formatIDR, formatMonthLabel, todayISO, uid } from '../utils/format';
+import { SearchableSelect } from './SearchableSelect';
+
+export interface BillItemTarget {
+  billGroupId: string;
+  billItemId: string;
+}
 
 interface Props {
   billGroups: BillGroup[];
+  accounts: Account[];
   onAddBillGroup: (title: string, items: BillItem[]) => void;
   onDeleteBillGroup: (id: string) => void;
-  onToggleBillItemStatus: (
-    billGroupId: string,
-    billItemId: string,
-    status: 'paid' | 'unpaid'
-  ) => void;
+  onPayBillItems: (targets: BillItemTarget[], accountId: string) => void;
+  onUnpayBillItems: (targets: BillItemTarget[]) => void;
 }
 
 export const BillsPanel: React.FC<Props> = ({
   billGroups,
+  accounts,
   onAddBillGroup,
   onDeleteBillGroup,
-  onToggleBillItemStatus,
+  onPayBillItems,
+  onUnpayBillItems,
 }) => {
+  const activeAccounts = accounts.filter((a) => !a.archived);
   const [filterMonth, setFilterMonth] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'unpaid' | 'paid'>('all');
+
+  // Bulk selection state
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedMap, setSelectedMap] = useState<Record<string, boolean>>({});
+
+  // Pay modal state (choose account to create linked OUT mark-as-done transaction)
+  const [pendingPayTargets, setPendingPayTargets] = useState<BillItemTarget[] | null>(null);
+  const [payAccountId, setPayAccountId] = useState('');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [groupTitle, setGroupTitle] = useState('');
@@ -137,6 +152,52 @@ export const BillsPanel: React.FC<Props> = ({
     };
   }, [billGroups, filterMonth, filterStatus]);
 
+  const makeKey = (billGroupId: string, billItemId: string) => `${billGroupId}::${billItemId}`;
+
+  const allVisibleTargets = useMemo(() => {
+    const list: Array<BillItemTarget & { title: string; amount: number; status: 'paid' | 'unpaid' }> = [];
+    for (const g of filteredGroups) {
+      for (const it of g.visibleItems) {
+        list.push({
+          billGroupId: g.id,
+          billItemId: it.id,
+          title: it.title,
+          amount: it.amount,
+          status: it.status,
+        });
+      }
+    }
+    return list;
+  }, [filteredGroups]);
+
+  const selectedItems = allVisibleTargets.filter(
+    (t) => selectedMap[makeKey(t.billGroupId, t.billItemId)]
+  );
+  const selectedTotal = selectedItems.reduce((s, it) => s + it.amount, 0);
+
+  const openPayModal = (targets: BillItemTarget[]) => {
+    if (targets.length === 0) return;
+    if (activeAccounts.length === 0) {
+      alert('Buat rekening terlebih dahulu sebelum menandai tagihan sebagai Paid.');
+      return;
+    }
+    setPayAccountId((cur) =>
+      cur && activeAccounts.some((a) => a.id === cur) ? cur : activeAccounts[0].id
+    );
+    setPendingPayTargets(targets);
+  };
+
+  const pendingPayDetails = useMemo(() => {
+    if (!pendingPayTargets) return [];
+    return pendingPayTargets
+      .map((t) => {
+        const g = billGroups.find((bg) => bg.id === t.billGroupId);
+        const it = g?.items.find((bi) => bi.id === t.billItemId);
+        return it ? { ...t, title: it.title, amount: it.amount, groupTitle: g?.title ?? '' } : null;
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  }, [pendingPayTargets, billGroups]);
+
   return (
     <section className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -147,14 +208,106 @@ export const BillsPanel: React.FC<Props> = ({
           </p>
         </div>
 
-        <button
-          onClick={() => setModalOpen(true)}
-          className="w-full sm:w-auto px-4 py-2.5 text-xs font-mono-tech uppercase bg-[#0A0A0A] text-white hover:bg-neutral-800 flex items-center justify-center gap-1.5 cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Buat Grup Tagihan</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectionMode((v) => !v);
+              setSelectedMap({});
+            }}
+            className={`px-3.5 py-2.5 text-xs font-mono-tech uppercase border flex items-center gap-1.5 cursor-pointer ${
+              selectionMode
+                ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
+                : 'border-[#E5E5E5] bg-white text-[#737373] hover:text-[#0A0A0A]'
+            }`}
+          >
+            <CheckSquare className="w-3.5 h-3.5" />
+            <span>{selectionMode ? 'Selesai Select' : 'Select'}</span>
+          </button>
+          <button
+            onClick={() => setModalOpen(true)}
+            className="flex-1 sm:flex-none px-4 py-2.5 text-xs font-mono-tech uppercase bg-[#0A0A0A] text-white hover:bg-neutral-800 flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Buat Grup Tagihan</span>
+          </button>
+        </div>
       </div>
+
+      {selectionMode && (
+        <div className="bg-[#0A0A0A] text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tech">
+          <div className="flex flex-wrap items-center gap-3">
+            <span>{selectedItems.length} TERPILIH</span>
+            {selectedItems.length > 0 && (
+              <span className="px-2 py-0.5 bg-white text-[#0A0A0A] font-semibold">
+                Total: {formatIDR(selectedTotal)}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const allSelected =
+                  allVisibleTargets.length > 0 &&
+                  selectedItems.length === allVisibleTargets.length;
+                if (allSelected) {
+                  setSelectedMap({});
+                } else {
+                  const next: Record<string, boolean> = {};
+                  allVisibleTargets.forEach((t) => {
+                    next[makeKey(t.billGroupId, t.billItemId)] = true;
+                  });
+                  setSelectedMap(next);
+                }
+              }}
+              className="underline cursor-pointer"
+            >
+              {allVisibleTargets.length > 0 && selectedItems.length === allVisibleTargets.length
+                ? 'Unselect All'
+                : `Select All (${allVisibleTargets.length})`}
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={selectedItems.length === 0}
+              onClick={() =>
+                openPayModal(
+                  selectedItems.map((t) => ({
+                    billGroupId: t.billGroupId,
+                    billItemId: t.billItemId,
+                  }))
+                )
+              }
+              className="px-2.5 py-1 bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 cursor-pointer"
+            >
+              Paid ({selectedItems.length})
+            </button>
+            <button
+              type="button"
+              disabled={selectedItems.length === 0}
+              onClick={() => {
+                if (
+                  confirm(
+                    `Tandai ${selectedItems.length} tagihan terpilih sebagai Unpaid? Transaksi OUT yang terhubung akan otomatis terhapus.`
+                  )
+                ) {
+                  onUnpayBillItems(
+                    selectedItems.map((t) => ({
+                      billGroupId: t.billGroupId,
+                      billItemId: t.billItemId,
+                    }))
+                  );
+                  setSelectionMode(false);
+                  setSelectedMap({});
+                }
+              }}
+              className="px-2.5 py-1 border border-white/30 hover:bg-white hover:text-[#0A0A0A] disabled:opacity-40 cursor-pointer"
+            >
+              Unpaid ({selectedItems.length})
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -309,24 +462,50 @@ export const BillsPanel: React.FC<Props> = ({
                         className="py-2.5 flex items-start justify-between gap-2 text-sm"
                       >
                         <div className="flex items-start gap-2.5 min-w-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onToggleBillItemStatus(group.id, item.id, isPaid ? 'unpaid' : 'paid')
-                            }
-                            title={
-                              isPaid
-                                ? 'Tandai Unpaid (tanpa ubah saldo rekening)'
-                                : 'Tandai Paid (historis, tanpa ubah saldo rekening)'
-                            }
-                            className="mt-0.5 text-[#0A0A0A] hover:opacity-70 shrink-0 cursor-pointer"
-                          >
-                            {isPaid ? (
-                              <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                            ) : (
-                              <Circle className="w-4 h-4 text-[#A3A3A3]" />
-                            )}
-                          </button>
+                          {selectionMode ? (
+                            <input
+                              type="checkbox"
+                              checked={Boolean(selectedMap[makeKey(group.id, item.id)])}
+                              onChange={(e) =>
+                                setSelectedMap((p) => ({
+                                  ...p,
+                                  [makeKey(group.id, item.id)]: e.target.checked,
+                                }))
+                              }
+                              className="mt-1 w-4 h-4 accent-[#0A0A0A] shrink-0 cursor-pointer"
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isPaid) {
+                                  if (
+                                    confirm(
+                                      `Tandai tagihan "${item.title}" sebagai Unpaid? Transaksi OUT yang terhubung akan otomatis terhapus.`
+                                    )
+                                  ) {
+                                    onUnpayBillItems([
+                                      { billGroupId: group.id, billItemId: item.id },
+                                    ]);
+                                  }
+                                } else {
+                                  openPayModal([{ billGroupId: group.id, billItemId: item.id }]);
+                                }
+                              }}
+                              title={
+                                isPaid
+                                  ? 'Tandai Unpaid (hapus transaksi terhubung)'
+                                  : 'Bayar & Tandai Paid (buat transaksi OUT)'
+                              }
+                              className="mt-0.5 text-[#0A0A0A] hover:opacity-70 shrink-0 cursor-pointer"
+                            >
+                              {isPaid ? (
+                                <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                              ) : (
+                                <Circle className="w-4 h-4 text-[#A3A3A3]" />
+                              )}
+                            </button>
+                          )}
 
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -381,6 +560,76 @@ export const BillsPanel: React.FC<Props> = ({
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Pay Bill Modal (Choose Account -> Create Linked OUT Mark-as-Done Transactions) */}
+      {pendingPayTargets && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-md max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
+              <h3 className="text-base font-medium">Bayar & Tandai Paid</h3>
+              <button
+                type="button"
+                onClick={() => setPendingPayTargets(null)}
+                className="p-2 hover:bg-neutral-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                  Pilih Rekening Sumber (OUT Bulan Ini)
+                </label>
+                <SearchableSelect
+                  value={payAccountId}
+                  onChange={setPayAccountId}
+                  placeholder="Cari atau pilih rekening..."
+                  options={activeAccounts.map((a) => ({
+                    value: a.id,
+                    label: `${a.name} (${a.bank})`,
+                    color: a.accentColor,
+                  }))}
+                />
+              </div>
+
+              <div className="border border-[#E5E5E5] bg-[#FAFAFA] p-3 space-y-1.5 max-h-48 overflow-y-auto">
+                <div className="font-mono-tech text-[10px] uppercase text-[#737373]">
+                  TAGIHAN YANG AKAN DIBAYAR ({pendingPayDetails.length})
+                </div>
+                {pendingPayDetails.map((d) => (
+                  <div
+                    key={makeKey(d.billGroupId, d.billItemId)}
+                    className="flex items-center justify-between gap-2 text-xs py-1 border-b border-[#E5E5E5] last:border-b-0"
+                  >
+                    <span className="font-medium truncate">{d.title}</span>
+                    <span className="font-mono-tech shrink-0">{formatIDR(d.amount)}</span>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between pt-1.5 font-mono-tech text-xs font-semibold">
+                  <span>TOTAL</span>
+                  <span>
+                    {formatIDR(pendingPayDetails.reduce((s, d) => s + d.amount, 0))}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={!payAccountId}
+                onClick={() => {
+                  onPayBillItems(pendingPayTargets, payAccountId);
+                  setPendingPayTargets(null);
+                  setSelectionMode(false);
+                  setSelectedMap({});
+                }}
+                className="w-full py-3 bg-[#0A0A0A] text-white text-sm font-medium hover:bg-neutral-800 disabled:opacity-40 cursor-pointer"
+              >
+                Apply & Buat Transaksi OUT (Done)
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

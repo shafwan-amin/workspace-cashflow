@@ -1172,6 +1172,7 @@ export function App() {
         {activeTab === 'bills' && (
           <BillsPanel
             billGroups={wsBillGroups}
+            accounts={wsAccounts}
             onAddBillGroup={(title, items) => {
               if (!activeWorkspaceId) return;
               setState((p) => ({
@@ -1192,27 +1193,92 @@ export function App() {
             onDeleteBillGroup={(id) =>
               setState((p) => ({ ...p, billGroups: p.billGroups.filter((b) => b.id !== id) }))
             }
-            onToggleBillItemStatus={(billGroupId, billItemId, status) => {
+            onPayBillItems={(targets, accountId) => {
+              if (!activeWorkspaceId || targets.length === 0) return;
+              const nowIso = new Date().toISOString();
+              const paidDate = todayISO();
+              const paidMonth = currentMonthISO();
+              const targetSet = new Set(targets.map((t) => `${t.billGroupId}::${t.billItemId}`));
+              const created: Transaction[] = [];
+
+              for (const t of targets) {
+                const g = state.billGroups.find((bg) => bg.id === t.billGroupId);
+                const it = g?.items.find((bi) => bi.id === t.billItemId);
+                if (!g || !it) continue;
+                created.push({
+                  id: uid('tx'),
+                  workspaceId: activeWorkspaceId,
+                  accountId,
+                  parentId: null,
+                  title: it.title,
+                  type: 'out',
+                  amount: it.amount,
+                  checklistEnabled: false,
+                  status: 'done',
+                  month: paidMonth,
+                  date: paidDate,
+                  billGroupId: g.id,
+                  billItemId: it.id,
+                  archived: false,
+                  logs: [
+                    {
+                      id: uid('log'),
+                      action: 'marked as done (tagihan paid)',
+                      by: actorName,
+                      at: nowIso,
+                    },
+                  ],
+                  createdAt: nowIso,
+                });
+              }
+
               setState((p) => ({
                 ...p,
-                billGroups: p.billGroups.map((g) =>
-                  g.id === billGroupId
-                    ? {
-                        ...g,
-                        items: g.items.map((it) =>
-                          it.id === billItemId
-                            ? {
-                                ...it,
-                                status,
-                                paidAt: status === 'paid' ? todayISO() : null,
-                              }
-                            : it
-                        ),
-                      }
-                    : g
-                ),
+                transactions: [
+                  ...p.transactions.filter(
+                    (tx) =>
+                      !(
+                        tx.billGroupId &&
+                        tx.billItemId &&
+                        targetSet.has(`${tx.billGroupId}::${tx.billItemId}`)
+                      )
+                  ),
+                  ...created,
+                ],
+                billGroups: p.billGroups.map((g) => ({
+                  ...g,
+                  items: g.items.map((it) =>
+                    targetSet.has(`${g.id}::${it.id}`)
+                      ? { ...it, status: 'paid', paidAt: paidDate }
+                      : it
+                  ),
+                })),
               }));
-              notify(`Status tagihan diubah menjadi ${status.toUpperCase()}`);
+              notify(`${created.length} tagihan dibayar & transaksi OUT (Done) dibuat`);
+            }}
+            onUnpayBillItems={(targets) => {
+              if (targets.length === 0) return;
+              const targetSet = new Set(targets.map((t) => `${t.billGroupId}::${t.billItemId}`));
+              setState((p) => ({
+                ...p,
+                transactions: p.transactions.filter(
+                  (tx) =>
+                    !(
+                      tx.billGroupId &&
+                      tx.billItemId &&
+                      targetSet.has(`${tx.billGroupId}::${tx.billItemId}`)
+                    )
+                ),
+                billGroups: p.billGroups.map((g) => ({
+                  ...g,
+                  items: g.items.map((it) =>
+                    targetSet.has(`${g.id}::${it.id}`)
+                      ? { ...it, status: 'unpaid', paidAt: null }
+                      : it
+                  ),
+                })),
+              }));
+              notify(`${targets.length} tagihan ditandai Unpaid & transaksi terhubung dihapus`);
             }}
           />
         )}
