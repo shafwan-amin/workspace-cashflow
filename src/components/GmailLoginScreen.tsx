@@ -101,7 +101,7 @@ export const GmailLoginScreen: React.FC<Props> = ({ onLogin }) => {
       buttonRef.current.innerHTML = '';
       window.google.accounts.id.initialize({
         client_id: clientId,
-        callback: (response) => {
+        callback: async (response) => {
           const payload = decodeJwtPayload(response.credential);
           if (!payload || typeof payload.email !== 'string') {
             setError('Gagal membaca profil Google SSO. Silakan coba lagi.');
@@ -117,12 +117,32 @@ export const GmailLoginScreen: React.FC<Props> = ({ onLogin }) => {
             .toUpperCase()
             .slice(0, 2);
 
+          let mcpToken: string | undefined;
+          try {
+            const res = await fetch(
+              'https://workspace-cashflow-mcp.frametip-web.workers.dev/api/auth/token',
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ idToken: response.credential }),
+              }
+            );
+            if (res.ok) {
+              const data = (await res.json()) as { token?: string };
+              mcpToken = data.token;
+            }
+          } catch {
+            // Non-blocking fallback if offline
+          }
+
           onLogin({
             id: `google_${String(payload.sub ?? payload.email)}`,
             name: fullName,
             email: payload.email.toLowerCase(),
             avatarInitials: initials || 'GG',
             avatarUrl: typeof payload.picture === 'string' ? payload.picture : undefined,
+            googleIdToken: response.credential,
+            mcpToken,
           });
         },
       });

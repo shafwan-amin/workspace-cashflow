@@ -831,6 +831,7 @@ export function App() {
       <WorkspaceModal
         open={wsModalOpen}
         onClose={() => setWsModalOpen(false)}
+        currentUser={state.currentUser}
         workspaces={userWorkspaces}
         activeWorkspaceId={activeWorkspaceId}
         onSelectWorkspace={handleSelectWorkspace}

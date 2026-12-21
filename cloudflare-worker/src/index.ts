@@ -3,6 +3,11 @@ export interface Env {
   MCP_API_KEY?: string;
 }
 
+interface AuthenticatedUser {
+  email: string;
+  name: string;
+}
+
 interface CashflowState {
   activeWorkspaceId: string;
   defaultActorName: string;
@@ -154,19 +159,25 @@ const DEFAULT_STATE: CashflowState = {
 };
 
 let memoryFallback: CashflowState = structuredClone(DEFAULT_STATE);
+const memoryTokens = new Map<string, AuthenticatedUser>();
 
 const uid = (p = 'id') => `${p}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36)}`;
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
-async function ensureTable(db: D1Database) {
+async function ensureTables(db: D1Database) {
   await db
     .prepare('CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+    .run();
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS user_tokens (token TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL, created_at TEXT NOT NULL)'
+    )
     .run();
 }
 
 async function loadState(env: Env): Promise<CashflowState> {
   if (env.CASHFLOW_DB) {
-    await ensureTable(env.CASHFLOW_DB);
+    await ensureTables(env.CASHFLOW_DB);
     const row = await env.CASHFLOW_DB.prepare('SELECT value FROM kv_store WHERE key = ?')
       .bind('state_v1')
       .first<{ value: string }>();
@@ -179,7 +190,7 @@ async function loadState(env: Env): Promise<CashflowState> {
 
 async function saveState(env: Env, state: CashflowState): Promise<void> {
   if (env.CASHFLOW_DB) {
-    await ensureTable(env.CASHFLOW_DB);
+    await ensureTables(env.CASHFLOW_DB);
     await env.CASHFLOW_DB.prepare(
       'INSERT INTO kv_store (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
     )
@@ -188,6 +199,105 @@ async function saveState(env: Env, state: CashflowState): Promise<void> {
   } else {
     memoryFallback = state;
   }
+}
+
+async function verifyGoogleIdToken(idToken: string): Promise<AuthenticatedUser | null> {
+  try {
+    const res = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      email?: string;
+      email_verified?: string | boolean;
+      name?: string;
+    };
+    if (!data.email || (data.email_verified !== 'true' && data.email_verified !== true)) {
+      return null;
+    }
+    return {
+      email: data.email.toLowerCase(),
+      name: data.name || data.email.split('@')[0],
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function issueUserToken(env: Env, user: AuthenticatedUser): Promise<string> {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const token = `hwc_pat_${hex}`;
+  const now = new Date().toISOString();
+
+  if (env.CASHFLOW_DB) {
+    await ensureTables(env.CASHFLOW_DB);
+    await env.CASHFLOW_DB.prepare(
+      'INSERT INTO user_tokens (token, email, name, created_at) VALUES (?, ?, ?, ?)'
+    )
+      .bind(token, user.email.toLowerCase(), user.name, now)
+      .run();
+  } else {
+    memoryTokens.set(token, { email: user.email.toLowerCase(), name: user.name });
+  }
+  return token;
+}
+
+async function resolveBearerUser(env: Env, request: Request): Promise<AuthenticatedUser | null> {
+  const authHeader = request.headers.get('Authorization') || '';
+  const url = new URL(request.url);
+  const rawToken = authHeader.startsWith('Bearer ')
+    ? authHeader.slice(7).trim()
+    : (url.searchParams.get('token') || '').trim();
+
+  if (!rawToken) return null;
+
+  // 1. Check Personal Access Token in D1 / memory
+  if (rawToken.startsWith('hwc_pat_')) {
+    if (env.CASHFLOW_DB) {
+      await ensureTables(env.CASHFLOW_DB);
+      const row = await env.CASHFLOW_DB.prepare(
+        'SELECT email, name FROM user_tokens WHERE token = ?'
+      )
+        .bind(rawToken)
+        .first<{ email: string; name: string }>();
+      if (row) return { email: row.email.toLowerCase(), name: row.name };
+    } else {
+      const mem = memoryTokens.get(rawToken);
+      if (mem) return mem;
+    }
+    return null;
+  }
+
+  // 2. Check if caller passed a Google ID Token JWT directly
+  if (rawToken.split('.').length === 3) {
+    return await verifyGoogleIdToken(rawToken);
+  }
+
+  return null;
+}
+
+function isWorkspaceMember(ws: CashflowState['workspaces'][number], email: string): boolean {
+  const target = email.toLowerCase();
+  return ws.members.some((m) => m.email.toLowerCase() === target);
+}
+
+function getAuthorizedWorkspace(
+  db: CashflowState,
+  user: AuthenticatedUser,
+  requestedWorkspaceId?: string
+): CashflowState['workspaces'][number] | null {
+  const userWorkspaces = db.workspaces.filter((w) => isWorkspaceMember(w, user.email));
+  if (requestedWorkspaceId) {
+    return userWorkspaces.find((w) => w.id === requestedWorkspaceId) ?? null;
+  }
+  const latestId = db.latestWorkspaceByEmail[user.email.toLowerCase()];
+  if (latestId) {
+    const found = userWorkspaces.find((w) => w.id === latestId);
+    if (found) return found;
+  }
+  return userWorkspaces[0] ?? null;
 }
 
 function computeBalance(acc: CashflowState['accounts'][number], txs: CashflowState['transactions']) {
@@ -201,22 +311,46 @@ function computeBalance(acc: CashflowState['accounts'][number], txs: CashflowSta
 
 const TOOLS = [
   {
-    name: 'list_workspaces',
-    description: 'List all workspaces and active workspace',
+    name: 'whoami',
+    description: 'Check authenticated Google user and accessible workspaces',
     inputSchema: { type: 'object', properties: {} },
   },
   {
+    name: 'list_workspaces',
+    description: 'List workspaces the authenticated user belongs to',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'create_workspace',
+    description: 'Create a new workspace owned by the authenticated user',
+    inputSchema: {
+      type: 'object',
+      required: ['name'],
+      properties: { name: { type: 'string' } },
+    },
+  },
+  {
+    name: 'switch_workspace',
+    description: 'Switch active workspace for the authenticated user (must be a member)',
+    inputSchema: {
+      type: 'object',
+      required: ['workspaceId'],
+      properties: { workspaceId: { type: 'string' } },
+    },
+  },
+  {
     name: 'list_accounts',
-    description: 'List accounts with live balances in active workspace',
+    description: 'List accounts with live balances in an authorized workspace',
     inputSchema: { type: 'object', properties: { workspaceId: { type: 'string' } } },
   },
   {
     name: 'create_account',
-    description: 'Add a new account with optional monthly admin fee',
+    description: 'Add a new account with optional monthly admin fee in an authorized workspace',
     inputSchema: {
       type: 'object',
       required: ['name'],
       properties: {
+        workspaceId: { type: 'string' },
         name: { type: 'string' },
         bank: { type: 'string' },
         initialBalance: { type: 'number' },
@@ -228,12 +362,12 @@ const TOOLS = [
   },
   {
     name: 'get_portfolio_summary',
-    description: 'Get total balance and percentage breakdown per account',
-    inputSchema: { type: 'object', properties: {} },
+    description: 'Get total balance and percentage breakdown per account in an authorized workspace',
+    inputSchema: { type: 'object', properties: { workspaceId: { type: 'string' } } },
   },
   {
     name: 'list_transactions',
-    description: 'List transactions at a folder level (parentId=null for root)',
+    description: 'List transactions at a folder level (parentId=null for root) in an authorized account',
     inputSchema: {
       type: 'object',
       required: ['accountId'],
@@ -253,13 +387,12 @@ const TOOLS = [
         type: { type: 'string', enum: ['in', 'out'] },
         amount: { type: 'number' },
         checklistEnabled: { type: 'boolean' },
-        actorName: { type: 'string' },
       },
     },
   },
   {
     name: 'move_funds',
-    description: 'Move funds between two accounts (generates OUT on source, IN on target)',
+    description: 'Move funds between two authorized accounts (generates OUT on source, IN on target)',
     inputSchema: {
       type: 'object',
       required: ['fromAccountId', 'toAccountId', 'amount'],
@@ -277,22 +410,22 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       required: ['transactionId'],
-      properties: { transactionId: { type: 'string' }, actorName: { type: 'string' } },
+      properties: { transactionId: { type: 'string' } },
     },
   },
   {
     name: 'list_goals',
-    description: 'List goals with dynamic gamified milestones',
-    inputSchema: { type: 'object', properties: {} },
+    description: 'List goals in an authorized workspace',
+    inputSchema: { type: 'object', properties: { workspaceId: { type: 'string' } } },
   },
   {
     name: 'list_bill_groups',
-    description: 'List bill groups (Tagihan) and their items',
-    inputSchema: { type: 'object', properties: {} },
+    description: 'List bill groups (Tagihan) in an authorized workspace',
+    inputSchema: { type: 'object', properties: { workspaceId: { type: 'string' } } },
   },
   {
     name: 'pay_bills',
-    description: 'Generate OUT transactions for checked bill items from a bill group',
+    description: 'Generate OUT transactions for checked bill items from an authorized bill group',
     inputSchema: {
       type: 'object',
       required: ['accountId', 'billGroupId', 'billItemIds'],
@@ -305,25 +438,77 @@ const TOOLS = [
   },
 ];
 
-async function executeTool(env: Env, name: string, args: Record<string, unknown> = {}) {
+async function executeTool(
+  env: Env,
+  user: AuthenticatedUser,
+  name: string,
+  args: Record<string, unknown> = {}
+) {
   const db = await loadState(env);
-  const wsId = (args.workspaceId as string) || db.activeWorkspaceId;
   const now = new Date().toISOString();
-  const by = (args.actorName as string) || db.defaultActorName;
+  const by = user.name;
+  const userWorkspaces = db.workspaces.filter((w) => isWorkspaceMember(w, user.email));
+  const authorizedWsIds = new Set(userWorkspaces.map((w) => w.id));
+
+  if (name === 'whoami') {
+    const activeWs = getAuthorizedWorkspace(db, user);
+    return {
+      user,
+      activeWorkspaceId: activeWs?.id ?? null,
+      accessibleWorkspaces: userWorkspaces.map((w) => ({ id: w.id, name: w.name, code: w.code })),
+    };
+  }
+
+  if (name === 'list_workspaces') {
+    const activeWs = getAuthorizedWorkspace(db, user);
+    return {
+      activeWorkspaceId: activeWs?.id ?? null,
+      workspaces: userWorkspaces,
+    };
+  }
+
+  if (name === 'create_workspace') {
+    const id = uid('ws');
+    const ws = {
+      id,
+      name: String(args.name),
+      code: `WS_${String(db.workspaces.length + 1).padStart(3, '0')}`,
+      members: [{ email: user.email.toLowerCase(), name: user.name, invitedAt: now }],
+      createdAt: now,
+    };
+    db.workspaces.push(ws);
+    db.latestWorkspaceByEmail[user.email.toLowerCase()] = id;
+    await saveState(env, db);
+    return { created: ws };
+  }
+
+  if (name === 'switch_workspace') {
+    const ws = getAuthorizedWorkspace(db, user, String(args.workspaceId));
+    if (!ws) return { error: 'Forbidden: workspace not found or you are not a member' };
+    db.latestWorkspaceByEmail[user.email.toLowerCase()] = ws.id;
+    await saveState(env, db);
+    return { activeWorkspace: ws };
+  }
+
+  const ws = getAuthorizedWorkspace(db, user, args.workspaceId as string | undefined);
+  if (!ws) {
+    return {
+      error: `No accessible workspace found for ${user.email}. Use create_workspace or ask a member to invite you.`,
+    };
+  }
 
   switch (name) {
-    case 'list_workspaces':
-      return { activeWorkspaceId: db.activeWorkspaceId, workspaces: db.workspaces };
     case 'list_accounts':
       return {
+        workspaceId: ws.id,
         accounts: db.accounts
-          .filter((a) => a.workspaceId === wsId && !a.archived)
+          .filter((a) => a.workspaceId === ws.id && !a.archived)
           .map((a) => ({ ...a, currentBalance: computeBalance(a, db.transactions) })),
       };
     case 'create_account': {
       const acc = {
         id: uid('acc'),
-        workspaceId: wsId,
+        workspaceId: ws.id,
         name: String(args.name),
         bank: String(args.bank || 'Bank'),
         initialBalance: Number(args.initialBalance || 0),
@@ -341,26 +526,32 @@ async function executeTool(env: Env, name: string, args: Record<string, unknown>
       return { created: acc };
     }
     case 'get_portfolio_summary': {
-      const active = db.accounts.filter((a) => a.workspaceId === wsId && !a.archived);
+      const active = db.accounts.filter((a) => a.workspaceId === ws.id && !a.archived);
       const items = active.map((a) => ({
         accountId: a.id,
         name: a.name,
         balance: computeBalance(a, db.transactions),
       }));
       const totalBalance = items.reduce((s, i) => s + i.balance, 0);
-      return { totalBalance, breakdown: items };
+      return { workspaceId: ws.id, totalBalance, breakdown: items };
     }
     case 'list_transactions': {
+      const acc = db.accounts.find((a) => a.id === args.accountId);
+      if (!acc || !authorizedWsIds.has(acc.workspaceId)) {
+        return { error: 'Forbidden: account not found or access denied' };
+      }
       const parentId = (args.parentId as string | null | undefined) ?? null;
       return {
         transactions: db.transactions.filter(
-          (t) => t.accountId === args.accountId && t.parentId === parentId && !t.archived
+          (t) => t.accountId === acc.id && t.parentId === parentId && !t.archived
         ),
       };
     }
     case 'create_transaction': {
       const acc = db.accounts.find((a) => a.id === args.accountId);
-      if (!acc) return { error: 'Account not found' };
+      if (!acc || !authorizedWsIds.has(acc.workspaceId)) {
+        return { error: 'Forbidden: account not found or access denied' };
+      }
       const checklistEnabled = Boolean(args.checklistEnabled);
       const tx = {
         id: uid('tx'),
@@ -385,7 +576,14 @@ async function executeTool(env: Env, name: string, args: Record<string, unknown>
     case 'move_funds': {
       const fromAcc = db.accounts.find((a) => a.id === args.fromAccountId);
       const toAcc = db.accounts.find((a) => a.id === args.toAccountId);
-      if (!fromAcc || !toAcc) return { error: 'Account not found' };
+      if (
+        !fromAcc ||
+        !toAcc ||
+        !authorizedWsIds.has(fromAcc.workspaceId) ||
+        !authorizedWsIds.has(toAcc.workspaceId)
+      ) {
+        return { error: 'Forbidden: source or target account not found or access denied' };
+      }
       const amt = Number(args.amount);
       const title = String(args.title || 'Transfer Antar Rekening');
       const pairId = uid('move');
@@ -430,7 +628,9 @@ async function executeTool(env: Env, name: string, args: Record<string, unknown>
     }
     case 'toggle_transaction_checklist': {
       const tx = db.transactions.find((t) => t.id === args.transactionId);
-      if (!tx) return { error: 'Transaction not found' };
+      if (!tx || !authorizedWsIds.has(tx.workspaceId)) {
+        return { error: 'Forbidden: transaction not found or access denied' };
+      }
       tx.checklistEnabled = true;
       tx.status = tx.status === 'done' ? 'draft' : 'done';
       tx.date = tx.status === 'done' ? todayISO() : null;
@@ -444,13 +644,20 @@ async function executeTool(env: Env, name: string, args: Record<string, unknown>
       return { transaction: tx };
     }
     case 'list_goals':
-      return { goals: db.goals.filter((g) => g.workspaceId === wsId && !g.archived) };
+      return { workspaceId: ws.id, goals: db.goals.filter((g) => g.workspaceId === ws.id && !g.archived) };
     case 'list_bill_groups':
-      return { billGroups: db.billGroups.filter((b) => b.workspaceId === wsId) };
+      return { workspaceId: ws.id, billGroups: db.billGroups.filter((b) => b.workspaceId === ws.id) };
     case 'pay_bills': {
       const acc = db.accounts.find((a) => a.id === args.accountId);
       const group = db.billGroups.find((g) => g.id === args.billGroupId);
-      if (!acc || !group) return { error: 'Account or bill group not found' };
+      if (
+        !acc ||
+        !group ||
+        !authorizedWsIds.has(acc.workspaceId) ||
+        !authorizedWsIds.has(group.workspaceId)
+      ) {
+        return { error: 'Forbidden: account or bill group not found or access denied' };
+      }
       const ids = (args.billItemIds as string[]) || [];
       const selected = group.items.filter((i) => ids.includes(i.id));
       const d = todayISO();
@@ -497,31 +704,77 @@ export default {
 
     if (url.pathname === '/health') {
       return Response.json(
-        { status: 'ok', service: 'workspace-cashflow-worker', d1Bound: Boolean(env.CASHFLOW_DB) },
+        {
+          status: 'ok',
+          service: 'workspace-cashflow-worker',
+          authMode: 'user-scoped-bearer',
+          d1Bound: Boolean(env.CASHFLOW_DB),
+        },
         { headers: CORS }
       );
     }
 
-    // Shared State REST API (for Web App sync)
+    // Issue a per-user Personal Access Token from a verified Google ID Token
+    if (url.pathname === '/api/auth/token' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { idToken?: string };
+      if (!body.idToken) {
+        return Response.json({ error: 'idToken is required' }, { status: 400, headers: CORS });
+      }
+      const user = await verifyGoogleIdToken(body.idToken);
+      if (!user) {
+        return Response.json({ error: 'Invalid Google ID token' }, { status: 401, headers: CORS });
+      }
+      const token = await issueUserToken(env, user);
+      return Response.json({ token, user }, { headers: CORS });
+    }
+
+    // Shared State REST API (authenticated, scoped by user)
     if (url.pathname === '/api/state') {
+      const user = await resolveBearerUser(env, request);
+      if (!user) {
+        return Response.json({ error: 'Unauthorized' }, { status: 401, headers: CORS });
+      }
       if (request.method === 'GET') {
         const state = await loadState(env);
-        return Response.json(state, { headers: CORS });
-      }
-      if (request.method === 'PUT') {
-        const body = (await request.json()) as CashflowState;
-        await saveState(env, body);
-        return Response.json({ ok: true }, { headers: CORS });
+        const accessibleWs = state.workspaces.filter((w) => isWorkspaceMember(w, user.email));
+        const wsIds = new Set(accessibleWs.map((w) => w.id));
+        return Response.json(
+          {
+            ...state,
+            workspaces: accessibleWs,
+            accounts: state.accounts.filter((a) => wsIds.has(a.workspaceId)),
+            transactions: state.transactions.filter((t) => wsIds.has(t.workspaceId)),
+            goals: state.goals.filter((g) => wsIds.has(g.workspaceId)),
+            templates: state.templates.filter((t) => wsIds.has(t.workspaceId)),
+            billGroups: state.billGroups.filter((b) => wsIds.has(b.workspaceId)),
+          },
+          { headers: CORS }
+        );
       }
     }
 
-    // Streamable HTTP MCP Endpoint (JSON-RPC 2.0)
+    // Streamable HTTP MCP Endpoint (JSON-RPC 2.0) — strictly user-scoped
     if (url.pathname === '/mcp' && request.method === 'POST') {
-      if (env.MCP_API_KEY) {
-        const auth = request.headers.get('Authorization') || '';
-        if (auth !== `Bearer ${env.MCP_API_KEY}`) {
-          return Response.json({ error: 'Unauthorized' }, { status: 401, headers: CORS });
-        }
+      const user = await resolveBearerUser(env, request);
+      if (!user) {
+        return Response.json(
+          {
+            jsonrpc: '2.0',
+            id: null,
+            error: {
+              code: -32001,
+              message:
+                'Unauthorized. Provide Authorization: Bearer <personal-mcp-token> (generate via Google SSO on the web app).',
+            },
+          },
+          {
+            status: 401,
+            headers: {
+              ...CORS,
+              'WWW-Authenticate': 'Bearer realm="workspace-cashflow-mcp"',
+            },
+          }
+        );
       }
 
       const rpc = (await request.json()) as {
@@ -539,7 +792,7 @@ export default {
             result: {
               protocolVersion: '2025-03-26',
               capabilities: { tools: {} },
-              serverInfo: { name: 'workspace-cashflow-mcp', version: '1.0.0' },
+              serverInfo: { name: 'workspace-cashflow-mcp', version: '2.0.0' },
             },
           },
           { headers: CORS }
@@ -556,7 +809,7 @@ export default {
       if (rpc.method === 'tools/call') {
         const toolName = String(rpc.params?.name || '');
         const toolArgs = (rpc.params?.arguments as Record<string, unknown>) || {};
-        const output = await executeTool(env, toolName, toolArgs);
+        const output = await executeTool(env, user, toolName, toolArgs);
         return Response.json(
           {
             jsonrpc: '2.0',
@@ -574,7 +827,7 @@ export default {
     }
 
     return Response.json(
-      { error: 'Not Found. Endpoints: GET /health, GET/PUT /api/state, POST /mcp' },
+      { error: 'Not Found. Endpoints: GET /health, POST /api/auth/token, GET /api/state, POST /mcp' },
       { status: 404, headers: CORS }
     );
   },

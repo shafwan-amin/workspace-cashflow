@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { X, Plus, UserPlus, Check } from 'lucide-react';
-import { Workspace } from '../types';
+import { X, Plus, UserPlus, Check, KeyRound, Copy } from 'lucide-react';
+import { User, Workspace } from '../types';
 
 interface Props {
   open: boolean;
   onClose: () => void;
+  currentUser: User | null;
   workspaces: Workspace[];
   activeWorkspaceId: string | null;
   onSelectWorkspace: (id: string) => void;
@@ -15,6 +16,7 @@ interface Props {
 export const WorkspaceModal: React.FC<Props> = ({
   open,
   onClose,
+  currentUser,
   workspaces,
   activeWorkspaceId,
   onSelectWorkspace,
@@ -25,6 +27,7 @@ export const WorkspaceModal: React.FC<Props> = ({
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteError, setInviteError] = useState('');
+  const [copiedToken, setCopiedToken] = useState(false);
 
   if (!open) return null;
 
@@ -178,6 +181,48 @@ export const WorkspaceModal: React.FC<Props> = ({
                 </button>
               </form>
               {inviteError && <p className="text-xs text-red-600 mt-2">{inviteError}</p>}
+            </div>
+          )}
+
+          {/* Personal Scoped MCP Access */}
+          {currentUser && (
+            <div className="pt-6 border-t border-[#E5E5E5] space-y-2.5">
+              <div className="flex items-center gap-1.5 font-mono-tech text-[10px] uppercase tracking-wider text-[#737373]">
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>PERSONAL MCP TOKEN (SCOPED TO {currentUser.email.toUpperCase()})</span>
+              </div>
+              <p className="text-xs text-[#737373]">
+                Gunakan Bearer Token ini saat menghubungkan{' '}
+                <code className="font-mono-tech text-[11px]">
+                  https://workspace-cashflow-mcp.frametip-web.workers.dev/mcp
+                </code>{' '}
+                di Gemini / ChatGPT agar akses dibatasi hanya ke workspace milik akun Anda.
+              </p>
+              {currentUser.mcpToken ? (
+                <div className="flex items-center gap-2">
+                  <input
+                    readOnly
+                    value={currentUser.mcpToken}
+                    className="flex-1 px-3 py-2 text-xs font-mono-tech border border-[#E5E5E5] bg-[#FAFAFA]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(currentUser.mcpToken ?? '');
+                      setCopiedToken(true);
+                      setTimeout(() => setCopiedToken(false), 2000);
+                    }}
+                    className="px-3 py-2 border border-[#0A0A0A] bg-[#0A0A0A] text-white text-xs font-mono-tech uppercase flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{copiedToken ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+              ) : (
+                <p className="text-xs font-mono-tech text-amber-700 bg-amber-50 border border-amber-200 p-2.5">
+                  Login menggunakan Google SSO untuk menerbitkan Personal MCP Token otomatis.
+                </p>
+              )}
             </div>
           )}
         </div>

@@ -4,6 +4,8 @@ export interface User {
   email: string;
   avatarInitials: string;
   avatarUrl?: string;
+  googleIdToken?: string;
+  mcpToken?: string;
 }
 
 export interface WorkspaceMember {
