@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Search, X } from 'lucide-react';
 import { Category, Transaction, TransactionType } from '../types';
 import { formatIDR } from '../utils/format';
 
@@ -9,6 +10,7 @@ interface Props {
 
 export const CategoryDistributionChart: React.FC<Props> = ({ transactions, categories }) => {
   const [viewType, setViewType] = useState<TransactionType>('out');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const { rows, total } = useMemo(() => {
     const active = transactions.filter(
@@ -76,7 +78,37 @@ export const CategoryDistributionChart: React.FC<Props> = ({ transactions, categ
         </p>
       ) : (
         <div className="space-y-3">
-          {rows.map((r) => {
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[#737373] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari kategori di chart..."
+              className="w-full pl-8 pr-8 py-1.5 text-xs border border-[#E5E5E5] bg-white"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Hapus pencarian"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#737373] hover:text-[#0A0A0A] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          {(() => {
+            const q = searchQuery.trim().toLowerCase();
+            const visibleRows = q ? rows.filter((r) => r.name.toLowerCase().includes(q)) : rows;
+            if (visibleRows.length === 0) {
+              return (
+                <p className="text-xs text-[#737373] py-2">
+                  Tidak ada kategori yang cocok dengan "{searchQuery}".
+                </p>
+              );
+            }
+            return visibleRows.map((r) => {
             const pct = total > 0 ? (r.amount / total) * 100 : 0;
             return (
               <div key={r.name} className="space-y-1">
@@ -101,7 +133,8 @@ export const CategoryDistributionChart: React.FC<Props> = ({ transactions, categ
                 </div>
               </div>
             );
-          })}
+          });
+          })()}
         </div>
       )}
     </div>

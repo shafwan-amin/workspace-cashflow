@@ -19,6 +19,7 @@ import {
   ListChecks,
   FolderTree,
 } from 'lucide-react';
+import { SearchableCategorySelect } from './SearchableCategorySelect';
 import { Account, BillGroup, BillItem, Category, Transaction, TransactionType } from '../types';
 import {
   computeAccountBalance,
@@ -171,8 +172,17 @@ export const TransactionsPanel: React.FC<Props> = ({
     const q = searchQuery.trim().toLowerCase();
     const matchesFilter = (t: Transaction) => {
       if (typeFilter !== 'all' && t.type !== typeFilter) return false;
-      if (q && !t.title.toLowerCase().includes(q) && !(t.notes ?? '').toLowerCase().includes(q)) {
-        return false;
+      if (q) {
+        const catName = t.categoryId
+          ? (categories.find((c) => c.id === t.categoryId)?.name ?? '')
+          : 'uncategorized';
+        if (
+          !t.title.toLowerCase().includes(q) &&
+          !(t.notes ?? '').toLowerCase().includes(q) &&
+          !catName.toLowerCase().includes(q)
+        ) {
+          return false;
+        }
       }
       const effectiveDate = t.date ?? `${t.month}-01`;
       if (dateFrom && effectiveDate < dateFrom) return false;
@@ -203,6 +213,7 @@ export const TransactionsPanel: React.FC<Props> = ({
     typeFilter,
     dateFrom,
     dateTo,
+    categories,
   ]);
 
   // Transactions at THIS level only + search & filter
@@ -215,8 +226,17 @@ export const TransactionsPanel: React.FC<Props> = ({
         if (t.parentId !== currentParentId) return false;
         if (t.archived !== showArchived) return false;
         if (typeFilter !== 'all' && t.type !== typeFilter) return false;
-        if (q && !t.title.toLowerCase().includes(q) && !(t.notes ?? '').toLowerCase().includes(q)) {
-          return false;
+        if (q) {
+          const catName = t.categoryId
+            ? (categories.find((c) => c.id === t.categoryId)?.name ?? '')
+            : 'uncategorized';
+          if (
+            !t.title.toLowerCase().includes(q) &&
+            !(t.notes ?? '').toLowerCase().includes(q) &&
+            !catName.toLowerCase().includes(q)
+          ) {
+            return false;
+          }
         }
         const effectiveDate = t.date ?? `${t.month}-01`;
         if (dateFrom && effectiveDate < dateFrom) return false;
@@ -233,6 +253,7 @@ export const TransactionsPanel: React.FC<Props> = ({
     searchQuery,
     dateFrom,
     dateTo,
+    categories,
   ]);
 
   // Add Modal State
@@ -1252,20 +1273,12 @@ export const TransactionsPanel: React.FC<Props> = ({
                     <label className="block font-mono-tech text-[10px] uppercase text-[#737373]">
                       Kategori (Opsional)
                     </label>
-                    <select
+                    <SearchableCategorySelect
+                      categories={categories}
+                      type={txType}
                       value={categoryId}
-                      onChange={(e) => setCategoryId(e.target.value)}
-                      className="w-full px-3.5 py-2 text-sm border border-[#E5E5E5] bg-white"
-                    >
-                      <option value="">Uncategorized (Tanpa Kategori)</option>
-                      {categories
-                        .filter((c) => c.type === txType)
-                        .map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                    </select>
+                      onChange={setCategoryId}
+                    />
                     <div className="flex gap-1.5">
                       <input
                         value={quickCatName}
@@ -1397,20 +1410,12 @@ export const TransactionsPanel: React.FC<Props> = ({
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373]">
                   Kategori (Opsional)
                 </label>
-                <select
+                <SearchableCategorySelect
+                  categories={categories}
+                  type={editType}
                   value={editCategoryId}
-                  onChange={(e) => setEditCategoryId(e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm border border-[#E5E5E5] bg-white"
-                >
-                  <option value="">Uncategorized (Tanpa Kategori)</option>
-                  {categories
-                    .filter((c) => c.type === editType)
-                    .map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                </select>
+                  onChange={setEditCategoryId}
+                />
                 <div className="flex gap-1.5">
                   <input
                     value={editQuickCatName}

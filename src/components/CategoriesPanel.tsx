@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Pencil, Trash2, Tag, X } from 'lucide-react';
+import { Plus, Pencil, Trash2, Tag, X, Search } from 'lucide-react';
 import { Category, TransactionType } from '../types';
 
 interface Props {
@@ -22,6 +22,7 @@ export const CategoriesPanel: React.FC<Props> = ({
   const [name, setName] = useState('');
   const [type, setType] = useState<TransactionType>('out');
   const [color, setColor] = useState(COLORS[0]);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const openCreate = () => {
     setEditingCat(null);
@@ -50,8 +51,9 @@ export const CategoriesPanel: React.FC<Props> = ({
     setModalOpen(false);
   };
 
-  const inCats = categories.filter((c) => c.type === 'in');
-  const outCats = categories.filter((c) => c.type === 'out');
+  const q = searchQuery.trim().toLowerCase();
+  const inCats = categories.filter((c) => c.type === 'in' && (!q || c.name.toLowerCase().includes(q)));
+  const outCats = categories.filter((c) => c.type === 'out' && (!q || c.name.toLowerCase().includes(q)));
 
   const renderGroup = (title: string, list: Category[]) => (
     <div className="bg-white border border-[#E5E5E5] p-4 sm:p-5 space-y-3">
@@ -117,6 +119,27 @@ export const CategoriesPanel: React.FC<Props> = ({
           <Plus className="w-3.5 h-3.5" />
           <span>Tambah Kategori</span>
         </button>
+      </div>
+
+      <div className="relative">
+        <Search className="w-4 h-4 text-[#737373] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Cari kategori IN atau OUT..."
+          className="w-full pl-9 pr-8 py-2 text-sm border border-[#E5E5E5] bg-white"
+        />
+        {searchQuery && (
+          <button
+            type="button"
+            onClick={() => setSearchQuery('')}
+            aria-label="Hapus pencarian"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#737373] hover:text-[#0A0A0A] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

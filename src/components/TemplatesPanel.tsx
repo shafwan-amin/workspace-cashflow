@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Plus, Play, Trash2, FolderTree, X, Pencil } from 'lucide-react';
 import { Account, Category, TemplateItem, Transaction, TransactionTemplate, TransactionType } from '../types';
 import { formatIDR, uid } from '../utils/format';
+import { SearchableCategorySelect } from './SearchableCategorySelect';
 
 interface DraftItem {
   id: string;
@@ -241,22 +242,15 @@ export const TemplatesPanel: React.FC<Props> = ({
             className="col-span-4 px-2.5 py-2 text-sm border border-[#E5E5E5] bg-white font-mono-tech"
           />
         </div>
-        <select
+        <SearchableCategorySelect
+          categories={categories}
+          type={it.type}
           value={it.categoryId}
-          onChange={(e) =>
-            setItems((p) => updateItemById(p, it.id, (x) => ({ ...x, categoryId: e.target.value })))
+          onChange={(val) =>
+            setItems((p) => updateItemById(p, it.id, (x) => ({ ...x, categoryId: val })))
           }
-          className="w-full px-2.5 py-1.5 text-xs border border-[#E5E5E5] bg-white"
-        >
-          <option value="">Kategori: Uncategorized (Opsional)</option>
-          {categories
-            .filter((c) => c.type === it.type)
-            .map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-        </select>
+          placeholder="Cari kategori..."
+        />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="flex items-center gap-2 text-xs text-[#737373] cursor-pointer">
             <input
