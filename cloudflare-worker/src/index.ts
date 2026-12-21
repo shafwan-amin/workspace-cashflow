@@ -96,6 +96,14 @@ interface CashflowState {
     }>;
     createdAt: string;
   }>;
+  categories?: Array<{
+    id: string;
+    workspaceId: string;
+    name: string;
+    type: 'in' | 'out';
+    color: string;
+    createdAt: string;
+  }>;
 }
 
 const DEFAULT_STATE: CashflowState = {
@@ -168,6 +176,7 @@ const DEFAULT_STATE: CashflowState = {
       createdAt: '2026-10-05T08:00:00Z',
     },
   ],
+  categories: [],
 };
 
 let memoryFallback: CashflowState = structuredClone(DEFAULT_STATE);
@@ -1924,6 +1933,7 @@ export default {
             goals: state.goals.filter((g) => wsIds.has(g.workspaceId)),
             templates: state.templates.filter((t) => wsIds.has(t.workspaceId)),
             billGroups: state.billGroups.filter((b) => wsIds.has(b.workspaceId)),
+            categories: (state.categories || []).filter((c) => wsIds.has(c.workspaceId)),
           },
           { headers: CORS }
         );
@@ -1963,6 +1973,10 @@ export default {
         db.billGroups = [
           ...db.billGroups.filter((b) => otherWsIds.has(b.workspaceId)),
           ...(incoming.billGroups || []).filter((b) => incomingWsIds.has(b.workspaceId)),
+        ];
+        db.categories = [
+          ...(db.categories || []).filter((c) => otherWsIds.has(c.workspaceId)),
+          ...(incoming.categories || []).filter((c) => incomingWsIds.has(c.workspaceId)),
         ];
         if (incoming.latestWorkspaceByEmail?.[email]) {
           db.latestWorkspaceByEmail[email] = incoming.latestWorkspaceByEmail[email];

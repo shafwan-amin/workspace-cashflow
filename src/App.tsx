@@ -156,10 +156,12 @@ export function App() {
                 ...prev.billGroups.filter((b) => otherWsIds.has(b.workspaceId)),
                 ...(remote.billGroups ?? []),
               ],
-              categories: [
-                ...(prev.categories ?? []).filter((c) => otherWsIds.has(c.workspaceId)),
-                ...(remote.categories ?? []),
-              ],
+              categories: remote.categories
+                ? [
+                    ...(prev.categories ?? []).filter((c) => otherWsIds.has(c.workspaceId)),
+                    ...remote.categories,
+                  ]
+                : (prev.categories ?? []),
             };
           });
         } else {
