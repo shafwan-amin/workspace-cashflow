@@ -1193,6 +1193,15 @@ export function App() {
             onDeleteBillGroup={(id) =>
               setState((p) => ({ ...p, billGroups: p.billGroups.filter((b) => b.id !== id) }))
             }
+            onAddBillItems={(billGroupId, newItems) => {
+              setState((p) => ({
+                ...p,
+                billGroups: p.billGroups.map((g) =>
+                  g.id === billGroupId ? { ...g, items: [...g.items, ...newItems] } : g
+                ),
+              }));
+              notify(`${newItems.length} item tagihan ditambahkan ke grup`);
+            }}
             onPayBillItems={(targets, accountId) => {
               if (!activeWorkspaceId || targets.length === 0) return;
               const nowIso = new Date().toISOString();

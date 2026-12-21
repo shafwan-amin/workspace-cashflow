@@ -13,6 +13,7 @@ interface Props {
   billGroups: BillGroup[];
   accounts: Account[];
   onAddBillGroup: (title: string, items: BillItem[]) => void;
+  onAddBillItems: (billGroupId: string, items: BillItem[]) => void;
   onDeleteBillGroup: (id: string) => void;
   onPayBillItems: (targets: BillItemTarget[], accountId: string) => void;
   onUnpayBillItems: (targets: BillItemTarget[]) => void;
@@ -22,6 +23,7 @@ export const BillsPanel: React.FC<Props> = ({
   billGroups,
   accounts,
   onAddBillGroup,
+  onAddBillItems,
   onDeleteBillGroup,
   onPayBillItems,
   onUnpayBillItems,
@@ -37,6 +39,46 @@ export const BillsPanel: React.FC<Props> = ({
   // Pay modal state (choose account to create linked OUT mark-as-done transaction)
   const [pendingPayTargets, setPendingPayTargets] = useState<BillItemTarget[] | null>(null);
   const [payAccountId, setPayAccountId] = useState('');
+
+  // Add item(s) to existing bill group modal state
+  const [addingToGroup, setAddingToGroup] = useState<BillGroup | null>(null);
+  const [extraItems, setExtraItems] = useState<
+    Array<{
+      title: string;
+      amount: string;
+      dueDay: string;
+      month: string;
+      status: 'unpaid' | 'paid';
+      notes: string;
+    }>
+  >([{ title: '', amount: '', dueDay: '15', month: currentMonthISO(), status: 'unpaid', notes: '' }]);
+
+  const openAddItemsModal = (group: BillGroup) => {
+    setAddingToGroup(group);
+    setExtraItems([
+      { title: '', amount: '', dueDay: '15', month: currentMonthISO(), status: 'unpaid', notes: '' },
+    ]);
+  };
+
+  const handleAddExtraItemsSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addingToGroup) return;
+    const validItems: BillItem[] = extraItems
+      .filter((i) => i.title.trim() && Number(i.amount) > 0)
+      .map((i) => ({
+        id: uid('bi'),
+        title: i.title.trim(),
+        amount: Number(i.amount),
+        dueDay: Math.min(28, Math.max(1, Number(i.dueDay) || 1)),
+        month: i.month || null,
+        status: i.status,
+        paidAt: i.status === 'paid' ? todayISO() : null,
+        notes: i.notes.trim() || null,
+      }));
+    if (validItems.length === 0) return;
+    onAddBillItems(addingToGroup.id, validItems);
+    setAddingToGroup(null);
+  };
 
   const [modalOpen, setModalOpen] = useState(false);
   const [groupTitle, setGroupTitle] = useState('');
@@ -436,16 +478,27 @@ export const BillsPanel: React.FC<Props> = ({
                   </div>
                   <h3 className="text-base font-medium mt-0.5">{group.title}</h3>
                 </div>
-                <button
-                  onClick={() => {
-                    if (confirm(`Hapus permanen grup tagihan "${group.title}"?`)) {
-                      onDeleteBillGroup(group.id);
-                    }
-                  }}
-                  className="p-2 text-[#737373] hover:text-red-600 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openAddItemsModal(group)}
+                    title="Tambah Tagihan ke Grup Ini"
+                    className="px-2.5 py-1.5 text-[11px] font-mono-tech uppercase border border-[#E5E5E5] hover:border-[#0A0A0A] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Tambah</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (confirm(`Hapus permanen grup tagihan "${group.title}"?`)) {
+                        onDeleteBillGroup(group.id);
+                      }
+                    }}
+                    className="p-2 text-[#737373] hover:text-red-600 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               {group.visibleItems.length === 0 ? (
@@ -769,6 +822,159 @@ export const BillsPanel: React.FC<Props> = ({
                 className="w-full py-3 bg-[#0A0A0A] text-white text-sm font-medium hover:bg-neutral-800 cursor-pointer"
               >
                 Simpan Grup Tagihan
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add Item(s) to Existing Bill Group Modal */}
+      {addingToGroup && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-xl max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
+              <div>
+                <h3 className="text-base font-medium">Tambah Tagihan</h3>
+                <p className="text-xs text-[#737373] mt-0.5">
+                  Grup: <strong>{addingToGroup.title}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddingToGroup(null)}
+                className="p-2 hover:bg-neutral-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddExtraItemsSubmit} className="p-5 space-y-4">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="font-mono-tech text-[10px] uppercase text-[#737373]">
+                    Tagihan Baru
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExtraItems((prev) => [
+                        ...prev,
+                        {
+                          title: '',
+                          amount: '',
+                          dueDay: '15',
+                          month: currentMonthISO(),
+                          status: 'unpaid',
+                          notes: '',
+                        },
+                      ])
+                    }
+                    className="font-mono-tech text-[10px] uppercase px-2 py-1 border border-[#0A0A0A] hover:bg-[#0A0A0A] hover:text-white cursor-pointer"
+                  >
+                    + Tambah Baris
+                  </button>
+                </div>
+
+                {extraItems.map((row, idx) => (
+                  <div key={idx} className="p-3 border border-[#E5E5E5] bg-[#FAFAFA] space-y-2">
+                    <div className="grid grid-cols-12 gap-2 items-center">
+                      <input
+                        required
+                        value={row.title}
+                        onChange={(e) =>
+                          setExtraItems((prev) =>
+                            prev.map((it, i) => (i === idx ? { ...it, title: e.target.value } : it))
+                          )
+                        }
+                        placeholder="Nama tagihan"
+                        className="col-span-5 px-2.5 py-2 text-sm border border-[#E5E5E5] bg-white"
+                      />
+                      <input
+                        required
+                        type="number"
+                        value={row.amount}
+                        onChange={(e) =>
+                          setExtraItems((prev) =>
+                            prev.map((it, i) => (i === idx ? { ...it, amount: e.target.value } : it))
+                          )
+                        }
+                        placeholder="Nominal"
+                        className="col-span-4 px-2.5 py-2 text-sm border border-[#E5E5E5] bg-white font-mono-tech"
+                      />
+                      <input
+                        required
+                        type="number"
+                        min={1}
+                        max={28}
+                        value={row.dueDay}
+                        onChange={(e) =>
+                          setExtraItems((prev) =>
+                            prev.map((it, i) => (i === idx ? { ...it, dueDay: e.target.value } : it))
+                          )
+                        }
+                        placeholder="Tgl"
+                        title="Tanggal jatuh tempo"
+                        className="col-span-2 px-2 py-2 text-sm border border-[#E5E5E5] bg-white font-mono-tech text-center"
+                      />
+                      {extraItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExtraItems((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="col-span-1 text-[#737373] hover:text-red-600 cursor-pointer flex justify-center"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-12 gap-2 items-center">
+                      <input
+                        type="month"
+                        value={row.month}
+                        onChange={(e) =>
+                          setExtraItems((prev) =>
+                            prev.map((it, i) => (i === idx ? { ...it, month: e.target.value } : it))
+                          )
+                        }
+                        className="col-span-4 px-2 py-1.5 text-xs border border-[#E5E5E5] bg-white font-mono-tech"
+                      />
+                      <select
+                        value={row.status}
+                        onChange={(e) =>
+                          setExtraItems((prev) =>
+                            prev.map((it, i) =>
+                              i === idx
+                                ? { ...it, status: e.target.value as 'unpaid' | 'paid' }
+                                : it
+                            )
+                          )
+                        }
+                        className="col-span-3 px-2 py-1.5 text-xs border border-[#E5E5E5] bg-white font-mono-tech uppercase"
+                      >
+                        <option value="unpaid">Unpaid</option>
+                        <option value="paid">Paid</option>
+                      </select>
+                      <input
+                        value={row.notes}
+                        onChange={(e) =>
+                          setExtraItems((prev) =>
+                            prev.map((it, i) => (i === idx ? { ...it, notes: e.target.value } : it))
+                          )
+                        }
+                        placeholder="Catatan (opsional)"
+                        className="col-span-5 px-2.5 py-1.5 text-xs border border-[#E5E5E5] bg-white"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-3 bg-[#0A0A0A] text-white text-sm font-medium hover:bg-neutral-800 cursor-pointer"
+              >
+                Tambahkan ke Grup
               </button>
             </form>
           </div>
