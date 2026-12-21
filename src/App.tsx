@@ -899,6 +899,21 @@ export function App() {
     })
     .filter((s) => s.value > 0);
 
+  const hasGoalBadge = useMemo(() => {
+    for (const acc of wsAccounts.filter((a) => !a.archived)) {
+      const accGoals = wsGoals.filter((g) => !g.archived && g.accountId === acc.id);
+      if (accGoals.length === 0) continue;
+      const bal = computeAccountBalance(acc, wsTransactions);
+      const allocated = accGoals.reduce((s, g) => s + (g.allocatedAmount ?? 0), 0);
+      const unallocated = bal - allocated;
+      if (unallocated < 0) return true;
+      if (unallocated > 0 && accGoals.some((g) => (g.allocatedAmount ?? 0) < g.targetAmount)) {
+        return true;
+      }
+    }
+    return false;
+  }, [wsAccounts, wsGoals, wsTransactions]);
+
   const navItems: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
     { key: 'overview', label: 'Overview', icon: <LayoutGrid className="w-4 h-4" /> },
     { key: 'cashflow', label: 'Cashflow', icon: <ArrowLeftRight className="w-4 h-4" /> },
@@ -934,13 +949,19 @@ export function App() {
               <button
                 key={n.key}
                 onClick={() => setActiveTab(n.key)}
-                className={`px-3 py-1.5 text-xs font-mono-tech uppercase transition-colors cursor-pointer ${
+                className={`relative px-3 py-1.5 text-xs font-mono-tech uppercase transition-colors cursor-pointer ${
                   activeTab === n.key
                     ? 'bg-[#0A0A0A] text-white'
                     : 'text-[#737373] hover:text-[#0A0A0A]'
                 }`}
               >
                 {n.label}
+                {n.key === 'goals' && hasGoalBadge && (
+                  <span
+                    aria-label="Ada saldo alokasi goal"
+                    className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-red-600 ring-2 ring-white"
+                  />
+                )}
               </button>
             ))}
           </nav>
@@ -1104,7 +1125,8 @@ export function App() {
                     title: data.title,
                     targetAmount: data.targetAmount,
                     monthlyIncrementOverride: data.monthlyIncrementOverride,
-                    highestReachedMilestone: curBal,
+                    allocatedAmount: 0,
+                    highestReachedMilestone: 0,
                     archived: false,
                     createdAt: new Date().toISOString(),
                   },
@@ -1118,6 +1140,27 @@ export function App() {
                 goals: p.goals.map((g) => (g.id === id ? { ...g, ...patch } : g)),
               }));
               notify('Goal diperbarui');
+            }}
+            onAllocateGoals={(updates) => {
+              if (updates.length === 0) return;
+              const deltaMap = new Map(updates.map((u) => [u.goalId, u.delta]));
+              setState((p) => ({
+                ...p,
+                goals: p.goals.map((g) => {
+                  const delta = deltaMap.get(g.id);
+                  if (delta === undefined) return g;
+                  const nextAlloc = Math.max(
+                    0,
+                    Math.min(g.targetAmount, (g.allocatedAmount ?? 0) + delta)
+                  );
+                  return {
+                    ...g,
+                    allocatedAmount: nextAlloc,
+                    highestReachedMilestone: Math.max(g.highestReachedMilestone, nextAlloc),
+                  };
+                }),
+              }));
+              notify('Alokasi EXP goal diperbarui');
             }}
             onArchiveGoal={(id, archived) =>
               setState((p) => ({
@@ -1231,6 +1274,36 @@ export function App() {
               }));
               notify(`${newItems.length} item tagihan ditambahkan ke grup`);
             }}
+            onUpdateBillItem={(billGroupId, billItemId, patch) => {
+              setState((p) => ({
+                ...p,
+                billGroups: p.billGroups.map((g) =>
+                  g.id === billGroupId
+                    ? {
+                        ...g,
+                        items: g.items.map((it) =>
+                          it.id === billItemId ? { ...it, ...patch } : it
+                        ),
+                      }
+                    : g
+                ),
+              }));
+              notify('Item tagihan diperbarui');
+            }}
+            onDeleteBillItem={(billGroupId, billItemId) => {
+              setState((p) => ({
+                ...p,
+                transactions: p.transactions.filter(
+                  (tx) => !(tx.billGroupId === billGroupId && tx.billItemId === billItemId)
+                ),
+                billGroups: p.billGroups.map((g) =>
+                  g.id === billGroupId
+                    ? { ...g, items: g.items.filter((it) => it.id !== billItemId) }
+                    : g
+                ),
+              }));
+              notify('Item tagihan dihapus');
+            }}
             onPayBillItems={(targets, accountId) => {
               if (!activeWorkspaceId || targets.length === 0) return;
               const nowIso = new Date().toISOString();
@@ -1330,11 +1403,19 @@ export function App() {
             <button
               key={n.key}
               onClick={() => setActiveTab(n.key)}
-              className={`py-2.5 flex flex-col items-center justify-center gap-1 cursor-pointer ${
+              className={`relative py-2.5 flex flex-col items-center justify-center gap-1 cursor-pointer ${
                 active ? 'text-[#0A0A0A] font-semibold' : 'text-[#A3A3A3]'
               }`}
             >
-              {n.icon}
+              <span className="relative">
+                {n.icon}
+                {n.key === 'goals' && hasGoalBadge && (
+                  <span
+                    aria-label="Ada saldo alokasi goal"
+                    className="absolute -top-1 -right-1.5 w-2 h-2 rounded-full bg-red-600"
+                  />
+                )}
+              </span>
               <span className="font-mono-tech text-[9px] uppercase tracking-tight">{n.label}</span>
             </button>
           );

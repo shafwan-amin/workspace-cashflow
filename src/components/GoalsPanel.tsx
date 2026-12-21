@@ -11,6 +11,8 @@ import {
   Lock,
   Sparkles,
   Pencil,
+  Zap,
+  Minus,
 } from 'lucide-react';
 import { Account, Goal, Transaction } from '../types';
 import { SearchableSelect } from './SearchableSelect';
@@ -37,6 +39,7 @@ interface Props {
     id: string,
     patch: { title: string; targetAmount: number; monthlyIncrementOverride?: number }
   ) => void;
+  onAllocateGoals: (updates: Array<{ goalId: string; delta: number }>) => void;
   onArchiveGoal: (id: string, archived: boolean) => void;
   onDeleteGoal: (id: string) => void;
 }
@@ -48,6 +51,7 @@ export const GoalsPanel: React.FC<Props> = ({
   showArchived,
   onAddGoal,
   onUpdateGoal,
+  onAllocateGoals,
   onArchiveGoal,
   onDeleteGoal,
 }) => {
@@ -62,8 +66,32 @@ export const GoalsPanel: React.FC<Props> = ({
   const [editTarget, setEditTarget] = useState('');
   const [editOverride, setEditOverride] = useState('');
 
+  // Custom EXP allocation inputs per goal
+  const [customExp, setCustomExp] = useState<Record<string, string>>({});
+  // Minus-deficit deduction inputs per goal
+  const [deductInputs, setDeductInputs] = useState<Record<string, string>>({});
+
   const activeAccounts = accounts.filter((a) => !a.archived);
+  const activeGoalsAll = goals.filter((g) => !g.archived);
   const visibleGoals = goals.filter((g) => g.archived === showArchived);
+
+  // Per-account EXP summary (accountBalance vs totalAllocated)
+  const accountExpMap = new Map<
+    string,
+    { accountBalance: number; totalAllocated: number; unallocated: number; accGoals: Goal[] }
+  >();
+  for (const acc of activeAccounts) {
+    const accGoals = activeGoalsAll.filter((g) => g.accountId === acc.id);
+    if (accGoals.length === 0) continue;
+    const accountBalance = computeAccountBalance(acc, transactions);
+    const totalAllocated = accGoals.reduce((s, g) => s + (g.allocatedAmount ?? 0), 0);
+    accountExpMap.set(acc.id, {
+      accountBalance,
+      totalAllocated,
+      unallocated: accountBalance - totalAllocated,
+      accGoals,
+    });
+  }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,6 +133,129 @@ export const GoalsPanel: React.FC<Props> = ({
         )}
       </div>
 
+      {!showArchived && accountExpMap.size > 0 && (
+        <div className="space-y-3">
+          {Array.from(accountExpMap.entries()).map(([accId, info]) => {
+            const acc = activeAccounts.find((a) => a.id === accId);
+            if (!acc) return null;
+            const isMinus = info.unallocated < 0;
+            const deficit = Math.abs(Math.min(0, info.unallocated));
+            const plannedDeduct = info.accGoals.reduce(
+              (s, g) => s + Math.max(0, Number(deductInputs[g.id] || 0)),
+              0
+            );
+            const remainingDeficit = Math.max(0, deficit - plannedDeduct);
+
+            return (
+              <div
+                key={accId}
+                className={`border p-4 space-y-3 ${
+                  isMinus
+                    ? 'border-red-400 bg-red-50'
+                    : info.unallocated > 0
+                      ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
+                      : 'border-[#E5E5E5] bg-white'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <div className="font-mono-tech text-[10px] uppercase opacity-75">
+                      EXP POOL // {acc.name}
+                    </div>
+                    <div className="font-mono-tech text-xs mt-0.5 opacity-85">
+                      Saldo Rekening: {formatIDR(info.accountBalance)} • Dialokasikan:{' '}
+                      {formatIDR(info.totalAllocated)}
+                    </div>
+                  </div>
+                  <div className="text-left sm:text-right">
+                    <div className="font-mono-tech text-[10px] uppercase opacity-75">
+                      {isMinus ? 'SALDO ALOKASI MINUS' : 'EXP BELUM DIALOKASIKAN'}
+                    </div>
+                    <div
+                      className={`font-mono-tech text-lg font-semibold ${
+                        isMinus
+                          ? 'text-red-700'
+                          : info.unallocated > 0
+                            ? 'text-emerald-300'
+                            : ''
+                      }`}
+                    >
+                      {isMinus ? `-${formatIDR(deficit)}` : formatIDR(info.unallocated)}
+                    </div>
+                  </div>
+                </div>
+
+                {isMinus && (
+                  <div className="border-t border-red-200 pt-3 space-y-2.5 text-red-950">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-medium">
+                        Saldo rekening berkurang. Pilih goal yang ingin dikurangi alokasinya:
+                      </span>
+                      <span className="font-mono-tech font-semibold">
+                        Sisa Minus: -{formatIDR(remainingDeficit)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {info.accGoals
+                        .filter((g) => (g.allocatedAmount ?? 0) > 0)
+                        .map((g) => {
+                          const maxDeduct = g.allocatedAmount ?? 0;
+                          return (
+                            <div
+                              key={g.id}
+                              className="p-2.5 bg-white border border-red-200 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-medium truncate">{g.title}</div>
+                                <div className="font-mono-tech text-[10px] text-[#737373]">
+                                  Saat ini: {formatIDR(maxDeduct)}
+                                </div>
+                              </div>
+                              <input
+                                type="number"
+                                min={0}
+                                max={maxDeduct}
+                                value={deductInputs[g.id] ?? ''}
+                                onChange={(e) =>
+                                  setDeductInputs((p) => ({ ...p, [g.id]: e.target.value }))
+                                }
+                                placeholder="Kurangi Rp"
+                                className="w-28 px-2 py-1 text-xs border border-[#E5E5E5] font-mono-tech bg-white"
+                              />
+                            </div>
+                          );
+                        })}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={plannedDeduct <= 0}
+                      onClick={() => {
+                        const updates = info.accGoals
+                          .map((g) => {
+                            const amt = Math.min(
+                              g.allocatedAmount ?? 0,
+                              Math.max(0, Number(deductInputs[g.id] || 0))
+                            );
+                            return amt > 0 ? { goalId: g.id, delta: -amt } : null;
+                          })
+                          .filter((x): x is { goalId: string; delta: number } => Boolean(x));
+                        if (updates.length > 0) {
+                          onAllocateGoals(updates);
+                          setDeductInputs({});
+                        }
+                      }}
+                      className="px-4 py-2 bg-red-700 text-white text-xs font-mono-tech uppercase hover:bg-red-800 disabled:opacity-40 cursor-pointer"
+                    >
+                      Terapkan Pengurangan Alokasi (-{formatIDR(plannedDeduct)})
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {visibleGoals.length === 0 ? (
         <div className="border border-dashed border-[#D4D4D4] bg-white p-8 text-center">
           <p className="text-sm text-[#737373]">
@@ -119,9 +270,13 @@ export const GoalsPanel: React.FC<Props> = ({
             const acc = accounts.find((a) => a.id === goal.accountId);
             if (!acc) return null;
 
-            const currentBalance = computeAccountBalance(acc, transactions);
+            const accExp = accountExpMap.get(acc.id);
+            const unallocated = accExp?.unallocated ?? 0;
+            const allocated = goal.allocatedAmount ?? 0;
+            const remainingToTarget = Math.max(0, goal.targetAmount - allocated);
             const historicalInc = computeHistoricalMonthlyIncrement(acc.id, transactions);
-            const stats = computeGoalMilestones(goal, currentBalance, historicalInc);
+            const stats = computeGoalMilestones(goal, allocated, historicalInc);
+            const stepCost = Math.min(stats.monthlyIncrement, remainingToTarget, Math.max(0, unallocated));
 
             return (
               <div key={goal.id} className="bg-white border border-[#E5E5E5] p-4 sm:p-6 space-y-5">
@@ -194,7 +349,7 @@ export const GoalsPanel: React.FC<Props> = ({
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <div className="font-mono-tech text-sm sm:text-base font-semibold">
-                      {formatIDR(currentBalance)}{' '}
+                      {formatIDR(allocated)}{' '}
                       <span className="text-xs font-normal text-[#737373]">
                         / {formatIDR(goal.targetAmount)}
                       </span>
@@ -227,12 +382,80 @@ export const GoalsPanel: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {/* Step-back Alert if balance dropped below previously passed milestone */}
+                {/* RPG Level-Up EXP Allocation Controls */}
+                {!goal.archived && (
+                  <div className="p-3 border border-[#E5E5E5] bg-[#FAFAFA] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {remainingToTarget > 0 && unallocated > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAllocateGoals([{ goalId: goal.id, delta: stepCost }])
+                          }
+                          className="px-3 py-1.5 bg-[#0A0A0A] text-white text-xs font-mono-tech uppercase hover:bg-neutral-800 flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Zap className="w-3.5 h-3.5 text-amber-300" />
+                          <span>LVL UP (+{formatCompactIDR(stepCost)})</span>
+                        </button>
+                      )}
+                      {remainingToTarget > 0 && unallocated > 0 && (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={1}
+                            max={Math.min(remainingToTarget, unallocated)}
+                            value={customExp[goal.id] ?? ''}
+                            onChange={(e) =>
+                              setCustomExp((p) => ({ ...p, [goal.id]: e.target.value }))
+                            }
+                            placeholder={`Max ${formatCompactIDR(Math.min(remainingToTarget, unallocated))}`}
+                            className="w-32 px-2.5 py-1.5 text-xs border border-[#E5E5E5] bg-white font-mono-tech"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const raw = Number(customExp[goal.id] || 0);
+                              const amt = Math.min(raw, remainingToTarget, unallocated);
+                              if (amt <= 0) return;
+                              onAllocateGoals([{ goalId: goal.id, delta: amt }]);
+                              setCustomExp((p) => ({ ...p, [goal.id]: '' }));
+                            }}
+                            className="px-2.5 py-1.5 border border-[#0A0A0A] bg-white text-xs font-mono-tech uppercase hover:bg-[#0A0A0A] hover:text-white cursor-pointer"
+                          >
+                            Setor EXP
+                          </button>
+                        </div>
+                      )}
+                      {remainingToTarget === 0 && (
+                        <span className="font-mono-tech text-xs text-emerald-700 font-semibold">
+                          MAX LEVEL TERCAPAI
+                        </span>
+                      )}
+                    </div>
+
+                    {allocated > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const deductAmt = Math.min(allocated, stats.monthlyIncrement);
+                          onAllocateGoals([{ goalId: goal.id, delta: -deductAmt }]);
+                        }}
+                        title="Tarik 1 milestone kembali ke saldo belum dialokasikan"
+                        className="self-start sm:self-auto px-2.5 py-1.5 border border-[#E5E5E5] bg-white text-[11px] font-mono-tech uppercase text-[#737373] hover:text-[#0A0A0A] hover:border-[#0A0A0A] flex items-center gap-1 cursor-pointer"
+                      >
+                        <Minus className="w-3 h-3" />
+                        <span>Tarik {formatCompactIDR(Math.min(allocated, stats.monthlyIncrement))}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Step-back Alert if allocated EXP dropped below previously passed milestone */}
                 {stats.isSteppedBack && stats.nextMilestone && (
                   <div className="p-3 border border-amber-300 bg-amber-50 text-amber-900 text-xs flex items-start gap-2">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <div>
-                      <span className="font-medium">Milestone Mundur Otomatis:</span> Saldo saat ini
+                      <span className="font-medium">Milestone Mundur Otomatis:</span> EXP alokasi saat ini
                       berada di bawah milestone yang pernah tercapai (
                       {formatIDR(goal.highestReachedMilestone)}). Target aktif disesuaikan kembali
                       ke <strong>LVL {stats.nextMilestone.level}</strong> (

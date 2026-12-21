@@ -189,60 +189,120 @@ export const FuturisticPieChart: React.FC<Props> = ({
         />
       </div>
 
-      {/* Proportional Legend & Breakdown (Saldo Done per Rekening) */}
-      <div className="space-y-2.5 pt-2 border-t border-white/10">
-        <div className="flex items-baseline justify-between pb-2 border-b border-white/10">
-          <span className="font-mono-tech text-[10px] uppercase tracking-widest text-white/75">
-            PORSI SALDO PER REKENING (DONE)
-          </span>
-          <span className="font-mono-tech text-lg font-medium tracking-tight">
-            {formatIDR(total)}
-          </span>
-        </div>
+      {/* Proportional Legend & Breakdown (Saldo Done & Sisa Tagihan Unpaid) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-3 border-t border-white/10">
+        {/* Legend 1: Rekening */}
+        <div className="space-y-2.5">
+          <div className="flex items-baseline justify-between pb-2 border-b border-white/10">
+            <span className="font-mono-tech text-[10px] uppercase tracking-widest text-white/75">
+              PORSI SALDO PER REKENING (DONE)
+            </span>
+            <span className="font-mono-tech text-base sm:text-lg font-medium tracking-tight">
+              {formatIDR(total)}
+            </span>
+          </div>
 
-        {slices.length === 0 ? (
-          <p className="text-xs text-neutral-400 py-2">
-            Belum ada rekening aktif di workspace ini.
-          </p>
-        ) : (
-          <div className="divide-y divide-white/10">
-            {slices.map((s) => {
-              const pct = positiveTotal > 0 && s.value > 0 ? (s.value / positiveTotal) * 100 : 0;
-              const displayColor = s.color === '#0A0A0A' ? '#E5E5E5' : s.color;
-              const isHovered = hoveredId === s.id;
-              return (
-                <button
-                  key={s.id}
-                  onMouseEnter={() => setHoveredId(s.id)}
-                  onMouseLeave={() => setHoveredId(null)}
-                  onClick={() => onSelectAccount?.(s.id)}
-                  className={`w-full py-2.5 flex items-center justify-between text-left transition-colors cursor-pointer ${
-                    isHovered ? 'bg-white/5 px-2 -mx-2' : ''
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      className="w-2.5 h-2.5 shrink-0"
-                      style={{ backgroundColor: displayColor }}
-                    />
-                    <div className="truncate">
-                      <div className="text-sm font-normal truncate">{s.label}</div>
-                      <div className="font-mono-tech text-[10px] text-neutral-400 uppercase">
-                        {s.bank}
+          {slices.length === 0 ? (
+            <p className="text-xs text-neutral-400 py-2">
+              Belum ada rekening aktif di workspace ini.
+            </p>
+          ) : (
+            <div className="divide-y divide-white/10">
+              {slices.map((s) => {
+                const pct = positiveTotal > 0 && s.value > 0 ? (s.value / positiveTotal) * 100 : 0;
+                const displayColor = s.color === '#0A0A0A' ? '#E5E5E5' : s.color;
+                const isHovered = hoveredId === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    onMouseEnter={() => setHoveredId(s.id)}
+                    onMouseLeave={() => setHoveredId(null)}
+                    onClick={() => onSelectAccount?.(s.id)}
+                    className={`w-full py-2.5 flex items-center justify-between text-left transition-colors cursor-pointer ${
+                      isHovered ? 'bg-white/5 px-2 -mx-2' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 shrink-0"
+                        style={{ backgroundColor: displayColor }}
+                      />
+                      <div className="truncate">
+                        <div className="text-sm font-normal truncate">{s.label}</div>
+                        <div className="font-mono-tech text-[10px] text-neutral-400 uppercase">
+                          {s.bank}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <div className="text-right shrink-0 ml-4">
-                    <div className="font-mono-tech text-sm">{formatIDR(s.value)}</div>
-                    <div className="font-mono-tech text-[10px] text-neutral-400">
-                      {pct.toFixed(1)}%
+                    <div className="text-right shrink-0 ml-4">
+                      <div className="font-mono-tech text-sm">{formatIDR(s.value)}</div>
+                      <div className="font-mono-tech text-[10px] text-neutral-400">
+                        {pct.toFixed(1)}%
+                      </div>
                     </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Legend 2: Sisa Tagihan Unpaid */}
+        {(() => {
+          const unpaidTotal = unpaidBillSlices.reduce((sum, s) => sum + s.value, 0);
+          return (
+            <div className="space-y-2.5">
+              <div className="flex items-baseline justify-between pb-2 border-b border-white/10">
+                <span className="font-mono-tech text-[10px] uppercase tracking-widest text-white/75">
+                  SISA TAGIHAN UNPAID ({unpaidItemCount} ITEM)
+                </span>
+                <span className="font-mono-tech text-base sm:text-lg font-medium tracking-tight text-amber-300">
+                  {formatIDR(unpaidTotal)}
+                </span>
+              </div>
+
+              {unpaidBillSlices.length === 0 ? (
+                <p className="text-xs text-emerald-300 py-2">
+                  Semua tagihan sudah dibayar (Lunas).
+                </p>
+              ) : (
+                <div className="divide-y divide-white/10">
+                  {unpaidBillSlices.map((s) => {
+                    const pct = unpaidTotal > 0 ? (s.value / unpaidTotal) * 100 : 0;
+                    return (
+                      <button
+                        key={s.id}
+                        onClick={() => onSelectBills?.()}
+                        className="w-full py-2.5 flex items-center justify-between text-left hover:bg-white/5 hover:px-2 hover:-mx-2 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className="w-2.5 h-2.5 shrink-0"
+                            style={{ backgroundColor: s.color }}
+                          />
+                          <div className="truncate">
+                            <div className="text-sm font-normal truncate">{s.label}</div>
+                            <div className="font-mono-tech text-[10px] text-neutral-400 uppercase">
+                              {s.bank}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0 ml-4">
+                          <div className="font-mono-tech text-sm text-amber-200">
+                            {formatIDR(s.value)}
+                          </div>
+                          <div className="font-mono-tech text-[10px] text-neutral-400">
+                            {pct.toFixed(1)}%
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

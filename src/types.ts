@@ -96,6 +96,8 @@ export interface Goal {
   targetAmount: number;
   /** Optional manual monthly increment; if omitted, auto-computed from historical net inflow */
   monthlyIncrementOverride?: number;
+  /** Manual EXP / balance allocated to this goal */
+  allocatedAmount?: number;
   /** Highest milestone target previously reached (used to detect step-back) */
   highestReachedMilestone: number;
   archived: boolean;

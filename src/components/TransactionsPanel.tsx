@@ -16,7 +16,6 @@ import {
   Search,
   X,
   ArrowRightLeft,
-  ListChecks,
   FolderTree,
   AlertCircle,
   MoreVertical,
@@ -132,12 +131,21 @@ export const TransactionsPanel: React.FC<Props> = ({
   const [exportOpen, setExportOpen] = useState(false);
   const [nestedRootId, setNestedRootId] = useState<string>('');
 
-  // Pagination (25 records per page + Load More)
+  // Pagination & Month Window (default: current month .. next month)
   const PAGE_SIZE = 25;
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+  const addMonths = (yyyyMm: string, delta: number) => {
+    const [y, m] = yyyyMm.split('-').map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  };
+  const [windowStartMonth, setWindowStartMonth] = useState(() => currentMonthISO());
+  const [windowEndMonth, setWindowEndMonth] = useState(() => addMonths(currentMonthISO(), 1));
 
-  const levelKey = `${effectiveAccountId ?? ''}:${currentParentId ?? 'root'}`;
-  const isChecklistMode = Boolean(checklistLevels[levelKey]);
+  // Checklist mode is always active by default and cannot be disabled
+  const isChecklistMode = true;
+  void checklistLevels;
+  void onToggleLevelChecklist;
 
   const handlePickAccount = (id: string) => {
     onSelectAccount(id);
@@ -247,6 +255,10 @@ export const TransactionsPanel: React.FC<Props> = ({
         }
       }
       const effectiveDate = t.date ?? `${t.month}-01`;
+      const txMonth = effectiveDate.slice(0, 7);
+      if (!dateFrom && !dateTo) {
+        if (txMonth < windowStartMonth || txMonth > windowEndMonth) return false;
+      }
       if (dateFrom && effectiveDate < dateFrom) return false;
       if (dateTo && effectiveDate > dateTo) return false;
       return true;
@@ -256,7 +268,11 @@ export const TransactionsPanel: React.FC<Props> = ({
     const walk = (parentId: string | null, depth: number) => {
       const children = accountActiveTxs
         .filter((t) => t.parentId === parentId)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        .sort((a, b) => {
+          const da = a.date ?? `${a.month}-01`;
+          const db = b.date ?? `${b.month}-01`;
+          return da.localeCompare(db) || a.createdAt.localeCompare(b.createdAt);
+        });
       for (const ch of children) {
         if (matchesFilter(ch)) {
           result.push({ tx: ch, depth });
@@ -275,14 +291,20 @@ export const TransactionsPanel: React.FC<Props> = ({
     typeFilter,
     dateFrom,
     dateTo,
+    windowStartMonth,
+    windowEndMonth,
     categories,
   ]);
 
-  // Transactions at THIS level only + search & filter
-  const levelTransactions = useMemo(() => {
-    if (!effectiveAccountId) return [];
+  // Transactions at THIS level only + search & filter + month window
+  const { levelTransactions, prevHiddenCount, nextHiddenCount } = useMemo(() => {
+    if (!effectiveAccountId) {
+      return { levelTransactions: [], prevHiddenCount: 0, nextHiddenCount: 0 };
+    }
     const q = searchQuery.trim().toLowerCase();
-    return transactions
+    let prevCount = 0;
+    let nextCount = 0;
+    const filtered = transactions
       .filter((t) => {
         if (t.accountId !== effectiveAccountId) return false;
         if (t.parentId !== currentParentId) return false;
@@ -301,11 +323,27 @@ export const TransactionsPanel: React.FC<Props> = ({
           }
         }
         const effectiveDate = t.date ?? `${t.month}-01`;
+        const txMonth = effectiveDate.slice(0, 7);
+        if (!dateFrom && !dateTo) {
+          if (txMonth < windowStartMonth) {
+            prevCount += 1;
+            return false;
+          }
+          if (txMonth > windowEndMonth) {
+            nextCount += 1;
+            return false;
+          }
+        }
         if (dateFrom && effectiveDate < dateFrom) return false;
         if (dateTo && effectiveDate > dateTo) return false;
         return true;
       })
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      .sort((a, b) => {
+        const da = a.date ?? `${a.month}-01`;
+        const db = b.date ?? `${b.month}-01`;
+        return da.localeCompare(db) || a.createdAt.localeCompare(b.createdAt);
+      });
+    return { levelTransactions: filtered, prevHiddenCount: prevCount, nextHiddenCount: nextCount };
   }, [
     transactions,
     effectiveAccountId,
@@ -315,6 +353,8 @@ export const TransactionsPanel: React.FC<Props> = ({
     searchQuery,
     dateFrom,
     dateTo,
+    windowStartMonth,
+    windowEndMonth,
     categories,
   ]);
 
@@ -457,12 +497,45 @@ export const TransactionsPanel: React.FC<Props> = ({
     return selectedIdList.reduce((sum, id) => {
       const tx = transactions.find((t) => t.id === id);
       if (!tx) return sum;
+      // Avoid double-counting: if parent is also selected, child is already represented by parent
+      if (tx.parentId && selectedIds[tx.parentId]) return sum;
       return sum + (tx.type === 'in' ? tx.amount : -tx.amount);
     }, 0);
-  }, [selectedIdList, transactions]);
+  }, [selectedIdList, selectedIds, transactions]);
+
+  const getDescendantIds = (rootId: string): string[] => {
+    const out: string[] = [];
+    const stack = [rootId];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      for (const t of accountActiveTxs) {
+        if (t.parentId === cur) {
+          out.push(t.id);
+          stack.push(t.id);
+        }
+      }
+    }
+    return out;
+  };
 
   const toggleSelectTx = (id: string) => {
-    setSelectedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    setSelectedIds((prev) => {
+      const next = { ...prev };
+      const targetVal = !prev[id];
+      next[id] = targetVal;
+      for (const descId of getDescendantIds(id)) {
+        next[descId] = targetVal;
+      }
+      // Sync parent chain upward
+      let cur = accountActiveTxs.find((t) => t.id === id);
+      while (cur?.parentId) {
+        const pId = cur.parentId;
+        const siblings = accountActiveTxs.filter((t) => t.parentId === pId);
+        next[pId] = siblings.length > 0 && siblings.every((s) => Boolean(next[s.id]));
+        cur = accountActiveTxs.find((t) => t.id === pId);
+      }
+      return next;
+    });
   };
 
   const exitSelectionMode = () => {
@@ -567,19 +640,6 @@ export const TransactionsPanel: React.FC<Props> = ({
 
           {!showArchived && (
             <>
-              <button
-                onClick={() => onToggleLevelChecklist(levelKey)}
-                title="Aktifkan/nonaktifkan Checklist Mode untuk level cashflow ini"
-                className={`px-3 py-2 text-xs font-mono-tech uppercase border flex items-center gap-1.5 cursor-pointer ${
-                  isChecklistMode
-                    ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
-                    : 'border-[#E5E5E5] bg-white text-[#737373] hover:text-[#0A0A0A]'
-                }`}
-              >
-                <ListChecks className="w-3.5 h-3.5" />
-                <span>Checklist Mode: {isChecklistMode ? 'ON' : 'OFF'}</span>
-              </button>
-
               {activeAccounts.length >= 2 && (
                 <button
                   onClick={onOpenMove}
@@ -674,24 +734,36 @@ export const TransactionsPanel: React.FC<Props> = ({
             )}
             <button
               onClick={() => {
+                const visibleList = showNestedTx
+                  ? nestedTreeRows.map((r) => r.tx)
+                  : levelTransactions;
                 const allSelected =
-                  levelTransactions.length > 0 &&
-                  selectedIdList.length === levelTransactions.length;
+                  visibleList.length > 0 &&
+                  visibleList.every((t) => Boolean(selectedIds[t.id]));
                 if (allSelected) {
                   setSelectedIds({});
                 } else {
                   const next: Record<string, boolean> = {};
-                  levelTransactions.forEach((t) => {
+                  visibleList.forEach((t) => {
                     next[t.id] = true;
+                    getDescendantIds(t.id).forEach((dId) => {
+                      next[dId] = true;
+                    });
                   });
                   setSelectedIds(next);
                 }
               }}
               className="underline cursor-pointer"
             >
-              {selectedIdList.length === levelTransactions.length && levelTransactions.length > 0
-                ? 'Unselect All'
-                : `Select All (${levelTransactions.length})`}
+              {(() => {
+                const visibleList = showNestedTx
+                  ? nestedTreeRows.map((r) => r.tx)
+                  : levelTransactions;
+                const allSelected =
+                  visibleList.length > 0 &&
+                  visibleList.every((t) => Boolean(selectedIds[t.id]));
+                return allSelected ? 'Unselect All' : `Select All (${visibleList.length})`;
+              })()}
             </button>
           </div>
           <div className="flex items-center gap-2">
@@ -1292,23 +1364,45 @@ export const TransactionsPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Pagination & Load More (25 records per page) */}
+      {/* Pagination & Month Range Navigation (Current Month..Next Month + Prev/Next + Load More) */}
       {(() => {
         if (showWaMode) return null;
         const totalRows = showNestedTx ? nestedTreeRows.length : levelTransactions.length;
-        if (totalRows === 0) return null;
         const shownCount = Math.min(visibleLimit, totalRows);
-        const remaining = totalRows - shownCount;
+        const remaining = Math.max(0, totalRows - shownCount);
         return (
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1 font-mono-tech text-xs text-[#737373]">
-            <span>
-              Menampilkan {shownCount} dari {totalRows} transaksi
-            </span>
+          <div className="bg-white border border-[#E5E5E5] p-3 flex flex-col sm:flex-row items-center justify-between gap-2 font-mono-tech text-xs text-[#737373]">
+            <div className="flex flex-wrap items-center gap-2">
+              {!dateFrom && !dateTo && (
+                <button
+                  type="button"
+                  onClick={() => setWindowStartMonth((m) => addMonths(m, -1))}
+                  className="px-2.5 py-1.5 border border-[#E5E5E5] bg-[#FAFAFA] text-[#0A0A0A] hover:border-[#0A0A0A] uppercase cursor-pointer"
+                >
+                  ← Bulan Lalu{prevHiddenCount > 0 ? ` (${prevHiddenCount})` : ''}
+                </button>
+              )}
+              <span>
+                {!dateFrom && !dateTo
+                  ? `${formatMonthLabel(windowStartMonth)} – ${formatMonthLabel(windowEndMonth)} • `
+                  : ''}
+                {shownCount} / {totalRows} tx
+              </span>
+              {!dateFrom && !dateTo && (
+                <button
+                  type="button"
+                  onClick={() => setWindowEndMonth((m) => addMonths(m, 1))}
+                  className="px-2.5 py-1.5 border border-[#E5E5E5] bg-[#FAFAFA] text-[#0A0A0A] hover:border-[#0A0A0A] uppercase cursor-pointer"
+                >
+                  Bulan Berikutnya →{nextHiddenCount > 0 ? ` (${nextHiddenCount})` : ''}
+                </button>
+              )}
+            </div>
             {remaining > 0 && (
               <button
                 type="button"
                 onClick={() => setVisibleLimit((v) => v + PAGE_SIZE)}
-                className="w-full sm:w-auto px-4 py-2 border border-[#0A0A0A] bg-white text-[#0A0A0A] hover:bg-[#0A0A0A] hover:text-white transition-colors uppercase cursor-pointer"
+                className="w-full sm:w-auto px-4 py-1.5 border border-[#0A0A0A] bg-white text-[#0A0A0A] hover:bg-[#0A0A0A] hover:text-white transition-colors uppercase cursor-pointer"
               >
                 Load More (+{Math.min(PAGE_SIZE, remaining)})
               </button>

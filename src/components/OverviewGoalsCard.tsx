@@ -124,9 +124,9 @@ export const OverviewGoalsCard: React.FC<Props> = ({
         <div className="divide-y divide-[#E5E5E5] border border-[#E5E5E5]">
           {activeGoals.map((goal) => {
             const acc = accounts.find((a) => a.id === goal.accountId);
-            const balance = acc ? computeAccountBalance(acc, transactions) : 0;
+            const allocated = goal.allocatedAmount ?? 0;
             const hist = acc ? computeHistoricalMonthlyIncrement(acc.id, transactions) : 1_000_000;
-            const stats = computeGoalMilestones(goal, balance, hist);
+            const stats = computeGoalMilestones(goal, allocated, hist);
             const lastPassed = [...stats.milestones]
               .reverse()
               .find((m) => m.status === 'completed');
@@ -146,7 +146,7 @@ export const OverviewGoalsCard: React.FC<Props> = ({
                   </div>
                   {acc && (
                     <div className="font-mono-tech text-[10px] text-[#737373] mt-0.5">
-                      {acc.name} • Saldo {formatIDR(balance)}
+                      {acc.name} • EXP {formatIDR(allocated)} / {formatIDR(goal.targetAmount)}
                     </div>
                   )}
                 </div>

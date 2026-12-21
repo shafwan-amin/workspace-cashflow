@@ -1,5 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, Receipt, Calendar, X, CheckCircle2, Circle, CheckSquare } from 'lucide-react';
+import {
+  Plus,
+  Trash2,
+  Receipt,
+  Calendar,
+  X,
+  CheckCircle2,
+  Circle,
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
+  Pencil,
+} from 'lucide-react';
 import { Account, BillGroup, BillItem } from '../types';
 import { currentMonthISO, formatIDR, formatMonthLabel, todayISO, uid } from '../utils/format';
 import { SearchableSelect } from './SearchableSelect';
@@ -14,6 +26,8 @@ interface Props {
   accounts: Account[];
   onAddBillGroup: (title: string, items: BillItem[]) => void;
   onAddBillItems: (billGroupId: string, items: BillItem[]) => void;
+  onUpdateBillItem: (billGroupId: string, billItemId: string, patch: Partial<BillItem>) => void;
+  onDeleteBillItem: (billGroupId: string, billItemId: string) => void;
   onDeleteBillGroup: (id: string) => void;
   onPayBillItems: (targets: BillItemTarget[], accountId: string) => void;
   onUnpayBillItems: (targets: BillItemTarget[]) => void;
@@ -24,6 +38,8 @@ export const BillsPanel: React.FC<Props> = ({
   accounts,
   onAddBillGroup,
   onAddBillItems,
+  onUpdateBillItem,
+  onDeleteBillItem,
   onDeleteBillGroup,
   onPayBillItems,
   onUnpayBillItems,
@@ -31,6 +47,23 @@ export const BillsPanel: React.FC<Props> = ({
   const activeAccounts = accounts.filter((a) => !a.archived);
   const [filterMonth, setFilterMonth] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'unpaid' | 'paid'>('all');
+  const [showPastMonths, setShowPastMonths] = useState(false);
+  const [showFullyPaidGroups, setShowFullyPaidGroups] = useState(false);
+
+  // Accordion & per-group pagination (10 items/page)
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [groupLimits, setGroupLimits] = useState<Record<string, number>>({});
+
+  // Edit single bill item modal state
+  const [editingItem, setEditingItem] = useState<{
+    billGroupId: string;
+    item: BillItem;
+  } | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editAmount, setEditAmount] = useState('');
+  const [editDueDay, setEditDueDay] = useState('15');
+  const [editMonth, setEditMonth] = useState('');
+  const [editNotes, setEditNotes] = useState('');
 
   // Bulk selection state
   const [selectionMode, setSelectionMode] = useState(false);
@@ -125,74 +158,94 @@ export const BillsPanel: React.FC<Props> = ({
   };
 
   // Compute filtered groups, overall summary, and monthly breakdown
-  const { filteredGroups, summary, monthlyBreakdown } = useMemo(() => {
-    let totalAmount = 0;
-    let paidAmount = 0;
-    let unpaidAmount = 0;
-    const monthMap = new Map<
-      string,
-      { key: string; label: string; total: number; unpaid: number; paid: number; count: number }
-    >();
+  const thisMonth = currentMonthISO();
+  const { filteredGroups, summary, monthlyBreakdown, hiddenPastCount, hiddenPaidGroupsCount } =
+    useMemo(() => {
+      let totalAmount = 0;
+      let paidAmount = 0;
+      let unpaidAmount = 0;
+      let hiddenPastCount = 0;
+      let hiddenPaidGroupsCount = 0;
+      const monthMap = new Map<
+        string,
+        { key: string; label: string; total: number; unpaid: number; paid: number; count: number }
+      >();
 
-    const mapped = billGroups.map((group) => {
-      const normalized = group.items.map((it) => ({
-        ...it,
-        status: (it.status === 'paid' ? 'paid' : 'unpaid') as 'paid' | 'unpaid',
-        month: it.month ?? null,
-        paidAt: it.paidAt ?? null,
-        notes: it.notes ?? null,
-      }));
+      const mapped = billGroups
+        .map((group) => {
+          const normalized = group.items.map((it) => ({
+            ...it,
+            status: (it.status === 'paid' ? 'paid' : 'unpaid') as 'paid' | 'unpaid',
+            month: it.month ?? null,
+            paidAt: it.paidAt ?? null,
+            notes: it.notes ?? null,
+          }));
 
-      for (const it of normalized) {
-        if (filterStatus !== 'all' && it.status !== filterStatus) continue;
-        const mKey = it.month || '__none__';
-        const mLabel = it.month ? formatMonthLabel(it.month) : 'Tanpa Bulan';
-        const cur = monthMap.get(mKey) ?? {
-          key: mKey,
-          label: mLabel,
-          total: 0,
-          unpaid: 0,
-          paid: 0,
-          count: 0,
-        };
-        cur.total += it.amount;
-        if (it.status === 'paid') cur.paid += it.amount;
-        else cur.unpaid += it.amount;
-        cur.count += 1;
-        monthMap.set(mKey, cur);
-      }
+          const isFullyPaid =
+            normalized.length > 0 && normalized.every((it) => it.status === 'paid');
+          if (isFullyPaid && !showFullyPaidGroups) {
+            hiddenPaidGroupsCount += 1;
+            return null;
+          }
 
-      const visibleItems = normalized.filter((it) => {
-        if (filterMonth && it.month !== filterMonth) return false;
-        if (filterStatus !== 'all' && it.status !== filterStatus) return false;
-        return true;
+          for (const it of normalized) {
+            if (!showPastMonths && !filterMonth && it.month && it.month < thisMonth) {
+              hiddenPastCount += 1;
+              continue;
+            }
+            if (filterStatus !== 'all' && it.status !== filterStatus) continue;
+            const mKey = it.month || '__none__';
+            const mLabel = it.month ? formatMonthLabel(it.month) : 'Tanpa Bulan';
+            const cur = monthMap.get(mKey) ?? {
+              key: mKey,
+              label: mLabel,
+              total: 0,
+              unpaid: 0,
+              paid: 0,
+              count: 0,
+            };
+            cur.total += it.amount;
+            if (it.status === 'paid') cur.paid += it.amount;
+            else cur.unpaid += it.amount;
+            cur.count += 1;
+            monthMap.set(mKey, cur);
+          }
+
+          const visibleItems = normalized.filter((it) => {
+            if (!showPastMonths && !filterMonth && it.month && it.month < thisMonth) return false;
+            if (filterMonth && it.month !== filterMonth) return false;
+            if (filterStatus !== 'all' && it.status !== filterStatus) return false;
+            return true;
+          });
+
+          const gTotal = visibleItems.reduce((s, i) => s + i.amount, 0);
+          const gPaid = visibleItems
+            .filter((i) => i.status === 'paid')
+            .reduce((s, i) => s + i.amount, 0);
+          const gUnpaid = gTotal - gPaid;
+
+          totalAmount += gTotal;
+          paidAmount += gPaid;
+          unpaidAmount += gUnpaid;
+
+          return { ...group, visibleItems, gTotal, gPaid, gUnpaid, isFullyPaid };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+      const monthlyBreakdown = Array.from(monthMap.values()).sort((a, b) => {
+        if (a.key === '__none__') return 1;
+        if (b.key === '__none__') return -1;
+        return a.key.localeCompare(b.key);
       });
 
-      const gTotal = visibleItems.reduce((s, i) => s + i.amount, 0);
-      const gPaid = visibleItems
-        .filter((i) => i.status === 'paid')
-        .reduce((s, i) => s + i.amount, 0);
-      const gUnpaid = gTotal - gPaid;
-
-      totalAmount += gTotal;
-      paidAmount += gPaid;
-      unpaidAmount += gUnpaid;
-
-      return { ...group, visibleItems, gTotal, gPaid, gUnpaid };
-    });
-
-    const monthlyBreakdown = Array.from(monthMap.values()).sort((a, b) => {
-      if (a.key === '__none__') return 1;
-      if (b.key === '__none__') return -1;
-      return a.key.localeCompare(b.key);
-    });
-
-    return {
-      filteredGroups: mapped,
-      summary: { totalAmount, paidAmount, unpaidAmount },
-      monthlyBreakdown,
-    };
-  }, [billGroups, filterMonth, filterStatus]);
+      return {
+        filteredGroups: mapped,
+        summary: { totalAmount, paidAmount, unpaidAmount },
+        monthlyBreakdown,
+        hiddenPastCount,
+        hiddenPaidGroupsCount,
+      };
+    }, [billGroups, filterMonth, filterStatus, showPastMonths, showFullyPaidGroups, thisMonth]);
 
   const makeKey = (billGroupId: string, billItemId: string) => `${billGroupId}::${billItemId}`;
 
@@ -460,159 +513,364 @@ export const BillsPanel: React.FC<Props> = ({
             Reset
           </button>
         )}
+        <button
+          type="button"
+          onClick={() => setShowPastMonths((v) => !v)}
+          className={`px-3 py-1.5 text-xs font-mono-tech uppercase border cursor-pointer ${
+            showPastMonths
+              ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
+              : 'border-[#E5E5E5] bg-white text-[#737373] hover:text-[#0A0A0A]'
+          }`}
+        >
+          {showPastMonths
+            ? 'Sembunyikan Bulan Lalu'
+            : `Tampilkan Bulan Lalu${hiddenPastCount > 0 ? ` (${hiddenPastCount})` : ''}`}
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowFullyPaidGroups((v) => !v)}
+          className={`px-3 py-1.5 text-xs font-mono-tech uppercase border cursor-pointer ${
+            showFullyPaidGroups
+              ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
+              : 'border-[#E5E5E5] bg-white text-[#737373] hover:text-[#0A0A0A]'
+          }`}
+        >
+          {showFullyPaidGroups
+            ? 'Sembunyikan Grup Lunas'
+            : `Tampilkan Grup Lunas${hiddenPaidGroupsCount > 0 ? ` (${hiddenPaidGroupsCount})` : ''}`}
+        </button>
       </div>
 
       {filteredGroups.length === 0 ? (
         <div className="border border-dashed border-[#D4D4D4] bg-white p-8 text-center text-sm text-[#737373]">
-          Belum ada grup tagihan.
+          Tidak ada grup tagihan yang perlu ditampilkan.
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filteredGroups.map((group) => (
-            <div key={group.id} className="bg-white border border-[#E5E5E5] p-4 sm:p-5 space-y-4">
-              <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#E5E5E5]">
-                <div>
-                  <div className="flex items-center gap-1.5 font-mono-tech text-[10px] text-[#737373] uppercase">
-                    <Receipt className="w-3 h-3" />
-                    <span>{group.visibleItems.length} ITEM TAGIHAN</span>
-                  </div>
-                  <h3 className="text-base font-medium mt-0.5">{group.title}</h3>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
+        <div className="space-y-4">
+          {filteredGroups.map((group) => {
+            const isExpanded = Boolean(expandedGroups[group.id]);
+            const limit = groupLimits[group.id] ?? 10;
+            const slicedItems = group.visibleItems.slice(0, limit);
+            const remaining = group.visibleItems.length - slicedItems.length;
+
+            return (
+              <div key={group.id} className="bg-white border border-[#E5E5E5] p-4 sm:p-5 space-y-4">
+                <div className="flex items-start justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => openAddItemsModal(group)}
-                    title="Tambah Tagihan ke Grup Ini"
-                    className="px-2.5 py-1.5 text-[11px] font-mono-tech uppercase border border-[#E5E5E5] hover:border-[#0A0A0A] flex items-center gap-1 cursor-pointer"
+                    onClick={() =>
+                      setExpandedGroups((p) => ({ ...p, [group.id]: !p[group.id] }))
+                    }
+                    className="flex items-start gap-2.5 text-left min-w-0 flex-1 cursor-pointer"
                   >
-                    <Plus className="w-3 h-3" />
-                    <span>Tambah</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (confirm(`Hapus permanen grup tagihan "${group.title}"?`)) {
-                        onDeleteBillGroup(group.id);
-                      }
-                    }}
-                    className="p-2 text-[#737373] hover:text-red-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              {group.visibleItems.length === 0 ? (
-                <p className="text-xs text-[#737373] py-2">
-                  Tidak ada item yang cocok dengan filter.
-                </p>
-              ) : (
-                <div className="divide-y divide-[#F0F0F0]">
-                  {group.visibleItems.map((item) => {
-                    const isPaid = item.status === 'paid';
-                    return (
-                      <div
-                        key={item.id}
-                        className="py-2.5 flex items-start justify-between gap-2 text-sm"
-                      >
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          {selectionMode ? (
-                            <input
-                              type="checkbox"
-                              checked={Boolean(selectedMap[makeKey(group.id, item.id)])}
-                              onChange={(e) =>
-                                setSelectedMap((p) => ({
-                                  ...p,
-                                  [makeKey(group.id, item.id)]: e.target.checked,
-                                }))
-                              }
-                              className="mt-1 w-4 h-4 accent-[#0A0A0A] shrink-0 cursor-pointer"
-                            />
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (isPaid) {
-                                  if (
-                                    confirm(
-                                      `Tandai tagihan "${item.title}" sebagai Unpaid? Transaksi OUT yang terhubung akan otomatis terhapus.`
-                                    )
-                                  ) {
-                                    onUnpayBillItems([
-                                      { billGroupId: group.id, billItemId: item.id },
-                                    ]);
-                                  }
-                                } else {
-                                  openPayModal([{ billGroupId: group.id, billItemId: item.id }]);
-                                }
-                              }}
-                              title={
-                                isPaid
-                                  ? 'Tandai Unpaid (hapus transaksi terhubung)'
-                                  : 'Bayar & Tandai Paid (buat transaksi OUT)'
-                              }
-                              className="mt-0.5 text-[#0A0A0A] hover:opacity-70 shrink-0 cursor-pointer"
-                            >
-                              {isPaid ? (
-                                <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                              ) : (
-                                <Circle className="w-4 h-4 text-[#A3A3A3]" />
-                              )}
-                            </button>
-                          )}
-
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                className={`font-medium truncate ${
-                                  isPaid ? 'line-through text-[#737373]' : ''
-                                }`}
-                              >
-                                {item.title}
-                              </span>
-                              <span
-                                className={`font-mono-tech text-[10px] px-1.5 py-0.5 uppercase border ${
-                                  isPaid
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                    : 'bg-amber-50 text-amber-800 border-amber-200'
-                                }`}
-                              >
-                                {isPaid ? 'PAID' : 'UNPAID'}
-                              </span>
-                              <span className="font-mono-tech text-[10px] px-1.5 py-0.5 border border-[#E5E5E5] bg-[#FAFAFA] text-[#525252]">
-                                {item.month ? formatMonthLabel(item.month) : 'Tanpa Bulan'}
-                              </span>
-                            </div>
-
-                            <div className="font-mono-tech text-[10px] text-[#737373] flex flex-wrap items-center gap-2 mt-0.5">
-                              <span className="inline-flex items-center gap-1">
-                                <Calendar className="w-3 h-3" />
-                                TEMPO TGL {item.dueDay}
-                              </span>
-                              {item.paidAt && <span>• PAID: {item.paidAt}</span>}
-                              {item.notes && <span>• {item.notes}</span>}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="font-mono-tech text-sm shrink-0">
-                          {formatIDR(item.amount)}
-                        </div>
+                    <span className="mt-1 text-[#737373] shrink-0">
+                      {isExpanded ? (
+                        <ChevronDown className="w-4 h-4" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 font-mono-tech text-[10px] text-[#737373] uppercase">
+                        <span className="inline-flex items-center gap-1">
+                          <Receipt className="w-3 h-3" />
+                          <span>{group.visibleItems.length} ITEM</span>
+                        </span>
+                        <span>•</span>
+                        <span className="text-amber-700">UNPAID: {formatIDR(group.gUnpaid)}</span>
+                        <span>•</span>
+                        <span>TOTAL: {formatIDR(group.gTotal)}</span>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
+                      <h3 className="text-base font-medium mt-0.5">{group.title}</h3>
+                    </div>
+                  </button>
 
-              <div className="pt-3 border-t border-[#E5E5E5] flex flex-wrap items-center justify-between gap-2 font-mono-tech text-xs">
-                <span className="text-[#737373]">
-                  UNPAID: <strong className="text-amber-700">{formatIDR(group.gUnpaid)}</strong>
-                </span>
-                <span>
-                  TOTAL: <strong>{formatIDR(group.gTotal)}</strong>
-                </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openAddItemsModal(group)}
+                      title="Tambah Tagihan ke Grup Ini"
+                      className="px-2.5 py-1.5 text-[11px] font-mono-tech uppercase border border-[#E5E5E5] hover:border-[#0A0A0A] flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Tambah</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (confirm(`Hapus permanen grup tagihan "${group.title}"?`)) {
+                          onDeleteBillGroup(group.id);
+                        }
+                      }}
+                      className="p-2 text-[#737373] hover:text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {isExpanded && (
+                  <div className="pt-3 border-t border-[#E5E5E5] space-y-3">
+                    {group.visibleItems.length === 0 ? (
+                      <p className="text-xs text-[#737373] py-2">
+                        Tidak ada item yang cocok dengan filter.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-[#F0F0F0]">
+                        {slicedItems.map((item) => {
+                          const isPaid = item.status === 'paid';
+                          return (
+                            <div
+                              key={item.id}
+                              className="py-2.5 flex items-start justify-between gap-2 text-sm"
+                            >
+                              <div className="flex items-start gap-2.5 min-w-0">
+                                {selectionMode ? (
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(selectedMap[makeKey(group.id, item.id)])}
+                                    onChange={(e) =>
+                                      setSelectedMap((p) => ({
+                                        ...p,
+                                        [makeKey(group.id, item.id)]: e.target.checked,
+                                      }))
+                                    }
+                                    className="mt-1 w-4 h-4 accent-[#0A0A0A] shrink-0 cursor-pointer"
+                                  />
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (isPaid) {
+                                        if (
+                                          confirm(
+                                            `Tandai tagihan "${item.title}" sebagai Unpaid? Transaksi OUT yang terhubung akan otomatis terhapus.`
+                                          )
+                                        ) {
+                                          onUnpayBillItems([
+                                            { billGroupId: group.id, billItemId: item.id },
+                                          ]);
+                                        }
+                                      } else {
+                                        openPayModal([{ billGroupId: group.id, billItemId: item.id }]);
+                                      }
+                                    }}
+                                    title={
+                                      isPaid
+                                        ? 'Tandai Unpaid (hapus transaksi terhubung)'
+                                        : 'Bayar & Tandai Paid (buat transaksi OUT)'
+                                    }
+                                    className="mt-0.5 text-[#0A0A0A] hover:opacity-70 shrink-0 cursor-pointer"
+                                  >
+                                    {isPaid ? (
+                                      <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                                    ) : (
+                                      <Circle className="w-4 h-4 text-[#A3A3A3]" />
+                                    )}
+                                  </button>
+                                )}
+
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span
+                                      className={`font-medium break-words ${
+                                        isPaid ? 'line-through text-[#737373]' : ''
+                                      }`}
+                                    >
+                                      {item.title}
+                                    </span>
+                                    <span
+                                      className={`font-mono-tech text-[10px] px-1.5 py-0.5 uppercase border ${
+                                        isPaid
+                                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                                      }`}
+                                    >
+                                      {isPaid ? 'PAID' : 'UNPAID'}
+                                    </span>
+                                    <span className="font-mono-tech text-[10px] px-1.5 py-0.5 border border-[#E5E5E5] bg-[#FAFAFA] text-[#525252]">
+                                      {item.month ? formatMonthLabel(item.month) : 'Tanpa Bulan'}
+                                    </span>
+                                  </div>
+
+                                  <div className="font-mono-tech text-[10px] text-[#737373] flex flex-wrap items-center gap-2 mt-0.5">
+                                    <span className="inline-flex items-center gap-1">
+                                      <Calendar className="w-3 h-3" />
+                                      TEMPO TGL {item.dueDay}
+                                    </span>
+                                    {item.paidAt && <span>• PAID: {item.paidAt}</span>}
+                                    {item.notes && <span>• {item.notes}</span>}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-col items-end gap-1 shrink-0">
+                                <div className="font-mono-tech text-sm">
+                                  {formatIDR(item.amount)}
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingItem({ billGroupId: group.id, item });
+                                      setEditTitle(item.title);
+                                      setEditAmount(String(item.amount));
+                                      setEditDueDay(String(item.dueDay));
+                                      setEditMonth(item.month ?? '');
+                                      setEditNotes(item.notes ?? '');
+                                    }}
+                                    title="Edit Tagihan"
+                                    className="p-1 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (
+                                        confirm(
+                                          `Hapus permanen tagihan "${item.title}"?${isPaid ? ' Transaksi OUT yang terhubung juga akan dihapus.' : ''}`
+                                        )
+                                      ) {
+                                        onDeleteBillItem(group.id, item.id);
+                                      }
+                                    }}
+                                    title="Hapus Tagihan"
+                                    className="p-1 text-[#737373] hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {remaining > 0 && (
+                      <div className="flex items-center justify-between pt-2 font-mono-tech text-xs text-[#737373]">
+                        <span>
+                          Menampilkan {slicedItems.length} dari {group.visibleItems.length} item
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setGroupLimits((p) => ({
+                              ...p,
+                              [group.id]: (p[group.id] ?? 10) + 10,
+                            }))
+                          }
+                          className="px-3 py-1.5 border border-[#0A0A0A] bg-white text-[#0A0A0A] hover:bg-[#0A0A0A] hover:text-white uppercase cursor-pointer"
+                        >
+                          Load More (+{Math.min(10, remaining)})
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Edit Bill Item Modal */}
+      {editingItem && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-md">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
+              <h3 className="text-base font-medium">Edit Tagihan</h3>
+              <button
+                type="button"
+                onClick={() => setEditingItem(null)}
+                className="p-2 hover:bg-neutral-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-          ))}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!editTitle.trim() || !Number(editAmount)) return;
+                onUpdateBillItem(editingItem.billGroupId, editingItem.item.id, {
+                  title: editTitle.trim(),
+                  amount: Number(editAmount),
+                  dueDay: Math.min(31, Math.max(1, Number(editDueDay) || 1)),
+                  month: editMonth.trim() || null,
+                  notes: editNotes.trim() || null,
+                });
+                setEditingItem(null);
+              }}
+              className="p-5 space-y-3"
+            >
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                  Nama Tagihan
+                </label>
+                <input
+                  required
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-[#E5E5E5]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                    Nominal (Rp)
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    value={editAmount}
+                    onChange={(e) => setEditAmount(e.target.value)}
+                    className="w-full px-3.5 py-2 text-sm border border-[#E5E5E5] font-mono-tech"
+                  />
+                </div>
+                <div>
+                  <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                    Tempo (Tgl)
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    max={31}
+                    value={editDueDay}
+                    onChange={(e) => setEditDueDay(e.target.value)}
+                    className="w-full px-3.5 py-2 text-sm border border-[#E5E5E5] font-mono-tech"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                  Bulan Tagihan
+                </label>
+                <input
+                  type="month"
+                  value={editMonth}
+                  onChange={(e) => setEditMonth(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-[#E5E5E5] font-mono-tech"
+                />
+              </div>
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                  Catatan (Opsional)
+                </label>
+                <input
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-[#E5E5E5]"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full py-3 bg-[#0A0A0A] text-white text-sm font-medium hover:bg-neutral-800 cursor-pointer"
+              >
+                Simpan Perubahan
+              </button>
+            </form>
+          </div>
         </div>
       )}
 
