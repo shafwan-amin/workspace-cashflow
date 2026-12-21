@@ -17,6 +17,7 @@ import {
   X,
   ArrowRightLeft,
   ListChecks,
+  FolderTree,
 } from 'lucide-react';
 import { Account, BillGroup, BillItem, Category, Transaction, TransactionType } from '../types';
 import {
@@ -114,12 +115,17 @@ export const TransactionsPanel: React.FC<Props> = ({
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
 
+  // Nested Tree View Mode
+  const [showNestedTx, setShowNestedTx] = useState(false);
+  const [nestedRootId, setNestedRootId] = useState<string>('');
+
   const levelKey = `${effectiveAccountId ?? ''}:${currentParentId ?? 'root'}`;
   const isChecklistMode = Boolean(checklistLevels[levelKey]);
 
   const handlePickAccount = (id: string) => {
     onSelectAccount(id);
     setCurrentParentId(null);
+    setNestedRootId('');
   };
 
   // Breadcrumb path
@@ -134,6 +140,65 @@ export const TransactionsPanel: React.FC<Props> = ({
     }
     return trail;
   }, [currentParentId, transactions]);
+
+  const accountActiveTxs = useMemo(
+    () =>
+      transactions.filter(
+        (t) => t.accountId === effectiveAccountId && t.archived === showArchived
+      ),
+    [transactions, effectiveAccountId, showArchived]
+  );
+
+  const getFolderPathLabel = (tx: Transaction): string => {
+    const parts = [tx.title];
+    let cur: Transaction | undefined = tx;
+    while (cur?.parentId) {
+      const parent = accountActiveTxs.find((t) => t.id === cur!.parentId);
+      if (!parent) break;
+      parts.unshift(parent.title);
+      cur = parent;
+    }
+    return parts.join(' / ');
+  };
+
+  const nestedTreeRows = useMemo(() => {
+    if (!showNestedTx || !effectiveAccountId) return [];
+    const q = searchQuery.trim().toLowerCase();
+    const matchesFilter = (t: Transaction) => {
+      if (typeFilter !== 'all' && t.type !== typeFilter) return false;
+      if (q && !t.title.toLowerCase().includes(q) && !(t.notes ?? '').toLowerCase().includes(q)) {
+        return false;
+      }
+      const effectiveDate = t.date ?? `${t.month}-01`;
+      if (dateFrom && effectiveDate < dateFrom) return false;
+      if (dateTo && effectiveDate > dateTo) return false;
+      return true;
+    };
+
+    const result: Array<{ tx: Transaction; depth: number }> = [];
+    const walk = (parentId: string | null, depth: number) => {
+      const children = accountActiveTxs
+        .filter((t) => t.parentId === parentId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      for (const ch of children) {
+        if (matchesFilter(ch)) {
+          result.push({ tx: ch, depth });
+        }
+        walk(ch.id, depth + 1);
+      }
+    };
+    walk(nestedRootId || null, 0);
+    return result;
+  }, [
+    showNestedTx,
+    effectiveAccountId,
+    nestedRootId,
+    accountActiveTxs,
+    searchQuery,
+    typeFilter,
+    dateFrom,
+    dateTo,
+  ]);
 
   // Transactions at THIS level only + search & filter
   const levelTransactions = useMemo(() => {
@@ -351,6 +416,21 @@ export const TransactionsPanel: React.FC<Props> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => {
+              setShowNestedTx((v) => !v);
+              setNestedRootId(currentParentId ?? '');
+            }}
+            className={`px-3 py-2 text-xs font-mono-tech uppercase border flex items-center gap-1.5 cursor-pointer ${
+              showNestedTx
+                ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
+                : 'border-[#E5E5E5] bg-white text-[#737373] hover:text-[#0A0A0A]'
+            }`}
+          >
+            <FolderTree className="w-3.5 h-3.5" />
+            <span>{showNestedTx ? 'Nested TX: ON' : 'Show Nested TX'}</span>
+          </button>
+
+          <button
+            onClick={() => {
               if (selectionMode) exitSelectionMode();
               else setSelectionMode(true);
             }}
@@ -520,6 +600,31 @@ export const TransactionsPanel: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Nested Tree Level Picker (when Show Nested TX is ON) */}
+      {showNestedTx && (
+        <div className="bg-white border border-[#E5E5E5] p-3 flex flex-col sm:flex-row sm:items-center gap-2">
+          <label className="font-mono-tech text-[10px] uppercase text-[#737373] shrink-0 flex items-center gap-1.5">
+            <FolderTree className="w-3.5 h-3.5" />
+            <span>Lihat dari Level:</span>
+          </label>
+          <select
+            value={nestedRootId}
+            onChange={(e) => setNestedRootId(e.target.value)}
+            className="flex-1 px-3 py-1.5 text-xs sm:text-sm border border-[#E5E5E5] bg-white"
+          >
+            <option value="">/ Root (Semua Level)</option>
+            {accountActiveTxs.map((tx) => (
+              <option key={tx.id} value={tx.id}>
+                / {getFolderPathLabel(tx)}
+              </option>
+            ))}
+          </select>
+          <span className="font-mono-tech text-[10px] text-[#737373] shrink-0">
+            {nestedTreeRows.length} TRANSAKSI
+          </span>
+        </div>
+      )}
+
       {/* Folder-Style Breadcrumb Navigation */}
       <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 font-mono-tech text-xs">
         <button
@@ -568,7 +673,189 @@ export const TransactionsPanel: React.FC<Props> = ({
       )}
 
       {/* Compact Transaction List (Single Main Row per Transaction) */}
-      {levelTransactions.length === 0 ? (
+      {showNestedTx ? (
+        nestedTreeRows.length === 0 ? (
+          <div className="border border-dashed border-[#D4D4D4] bg-white p-8 text-center text-sm text-[#737373]">
+            Tidak ada transaksi nested di level ini.
+          </div>
+        ) : (
+          <div className="divide-y divide-[#E5E5E5] border border-[#E5E5E5] bg-white">
+            {nestedTreeRows.map(({ tx, depth }) => {
+              const childCount = transactions.filter(
+                (c) => c.parentId === tx.id && !c.archived
+              ).length;
+              const txLevelKey = `${effectiveAccountId ?? ''}:${tx.parentId ?? 'root'}`;
+              const showCheckbox = Boolean(checklistLevels[txLevelKey]) || tx.checklistEnabled;
+              const isDraft = showCheckbox && tx.status === 'draft';
+
+              return (
+                <div
+                  key={tx.id}
+                  style={{ paddingLeft: `${14 + depth * 18}px` }}
+                  className={`pr-3.5 py-3 flex items-start justify-between gap-3 transition-colors ${
+                    isDraft ? 'bg-[#FAFAFA]' : 'bg-white'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    {depth > 0 && (
+                      <span className="font-mono-tech text-xs text-[#A3A3A3] mt-0.5 shrink-0">
+                        ↳
+                      </span>
+                    )}
+                    {selectionMode && (
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedIds[tx.id])}
+                        onChange={() => toggleSelectTx(tx.id)}
+                        className="mt-1 w-4 h-4 accent-[#0A0A0A] shrink-0 cursor-pointer"
+                      />
+                    )}
+                    {showCheckbox && !tx.archived && !selectionMode && (
+                      <button
+                        onClick={() => onToggleChecklist(tx.id)}
+                        className="mt-0.5 text-[#0A0A0A] hover:opacity-70 shrink-0 cursor-pointer"
+                        title={tx.status === 'done' ? 'Mark as Draft' : 'Mark as Done'}
+                      >
+                        {tx.status === 'done' ? (
+                          <CheckSquare className="w-4 h-4" />
+                        ) : (
+                          <Square className="w-4 h-4 text-[#A3A3A3]" />
+                        )}
+                      </button>
+                    )}
+
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center gap-0.5 font-mono-tech text-[10px] px-1.5 py-0.5 uppercase ${
+                            tx.type === 'in'
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : 'bg-neutral-100 text-[#0A0A0A] border border-[#E5E5E5]'
+                          }`}
+                        >
+                          {tx.type === 'in' ? (
+                            <ArrowDownLeft className="w-2.5 h-2.5" />
+                          ) : (
+                            <ArrowUpRight className="w-2.5 h-2.5" />
+                          )}
+                          {tx.type}
+                        </span>
+                        {showCheckbox && (
+                          <span
+                            className={`font-mono-tech text-[10px] px-1.5 py-0.5 uppercase border ${
+                              tx.status === 'done'
+                                ? 'bg-[#0A0A0A] text-white border-[#0A0A0A]'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            {tx.status === 'done' ? 'DONE' : 'DRAFT'}
+                          </span>
+                        )}
+                        {(() => {
+                          const cat = tx.categoryId
+                            ? categories.find((c) => c.id === tx.categoryId)
+                            : undefined;
+                          if (!cat) return null;
+                          return (
+                            <span className="inline-flex items-center gap-1 font-mono-tech text-[10px] px-1.5 py-0.5 border border-[#E5E5E5] bg-[#FAFAFA] text-[#525252]">
+                              <span
+                                className="w-1.5 h-1.5 shrink-0"
+                                style={{ backgroundColor: cat.color }}
+                              />
+                              {cat.name}
+                            </span>
+                          );
+                        })()}
+                        <span
+                          className={`text-sm font-medium truncate ${
+                            isDraft ? 'text-[#737373]' : 'text-[#0A0A0A]'
+                          }`}
+                        >
+                          {tx.title}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-tech text-[11px] text-[#737373]">
+                        <span>
+                          {showCheckbox && tx.status === 'draft'
+                            ? `Bulan: ${formatMonthLabel(tx.month)}`
+                            : tx.date ?? formatMonthLabel(tx.month)}
+                        </span>
+                        <button
+                          onClick={() => {
+                            setShowNestedTx(false);
+                            setCurrentParentId(tx.id);
+                          }}
+                          className="inline-flex items-center gap-1 text-[#0A0A0A] hover:underline cursor-pointer"
+                        >
+                          <FolderOpen className="w-3 h-3" />
+                          <span>{childCount > 0 ? `Sub (${childCount})` : 'Sub'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0 flex flex-col items-end gap-1">
+                    <div
+                      className={`font-mono-tech text-sm font-semibold ${
+                        tx.type === 'in' ? 'text-emerald-700' : 'text-[#0A0A0A]'
+                      }`}
+                    >
+                      {tx.type === 'in' ? '+' : '-'}
+                      {formatIDR(tx.amount)}
+                    </div>
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        onClick={() => setLogTx(tx)}
+                        title="Activity Log"
+                        className="p-1 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
+                      >
+                        <History className="w-3.5 h-3.5" />
+                      </button>
+                      {!tx.archived && (
+                        <button
+                          onClick={() => openEdit(tx)}
+                          title="Edit"
+                          className="p-1 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        onClick={() => {
+                          const actionLabel = tx.archived ? 'pulihkan (restore)' : 'arsipkan';
+                          if (confirm(`Yakin ingin meng-${actionLabel} transaksi "${tx.title}"?`)) {
+                            onArchiveTransaction(tx.id, !tx.archived);
+                          }
+                        }}
+                        title={tx.archived ? 'Restore' : 'Archive'}
+                        className="p-1 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
+                      >
+                        {tx.archived ? (
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        ) : (
+                          <Archive className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        onClick={() => {
+                          if (confirm(`Hapus permanen transaksi "${tx.title}"?`)) {
+                            onDeleteTransaction(tx.id);
+                          }
+                        }}
+                        title="Permanent Delete"
+                        className="p-1 text-[#737373] hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : levelTransactions.length === 0 ? (
         <div className="border border-dashed border-[#D4D4D4] bg-white p-8 text-center text-sm text-[#737373]">
           {hasActiveFilters
             ? 'Tidak ada transaksi yang cocok dengan pencarian / filter.'
