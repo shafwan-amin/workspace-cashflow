@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Play, Trash2, FolderTree, X } from 'lucide-react';
+import { Plus, Play, Trash2, FolderTree, X, Pencil } from 'lucide-react';
 import { Account, TemplateItem, Transaction, TransactionTemplate, TransactionType } from '../types';
 import { formatIDR, uid } from '../utils/format';
 
@@ -8,6 +8,7 @@ interface Props {
   accounts: Account[];
   transactions: Transaction[];
   onAddTemplate: (name: string, description: string, items: TemplateItem[]) => void;
+  onUpdateTemplate: (id: string, name: string, description: string, items: TemplateItem[]) => void;
   onDeleteTemplate: (id: string) => void;
   onApplyTemplate: (
     accountId: string,
@@ -21,17 +22,26 @@ export const TemplatesPanel: React.FC<Props> = ({
   accounts,
   transactions,
   onAddTemplate,
+  onUpdateTemplate,
   onDeleteTemplate,
   onApplyTemplate,
 }) => {
   const activeAccounts = accounts.filter((a) => !a.archived);
 
-  // Create template state
+  // Create / Edit template state
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingTpl, setEditingTpl] = useState<TransactionTemplate | null>(null);
   const [tplName, setTplName] = useState('');
   const [tplDesc, setTplDesc] = useState('');
   const [draftItems, setDraftItems] = useState<
-    Array<{ title: string; type: TransactionType; amount: string; checklistEnabled: boolean }>
+    Array<{
+      id?: string;
+      title: string;
+      type: TransactionType;
+      amount: string;
+      checklistEnabled: boolean;
+      children?: TemplateItem[];
+    }>
   >([{ title: '', type: 'out', amount: '', checklistEnabled: false }]);
 
   // Apply template state
@@ -47,20 +57,51 @@ export const TemplatesPanel: React.FC<Props> = ({
     setEditableItems(JSON.parse(JSON.stringify(tpl.items)));
   };
 
+  const openCreate = () => {
+    setEditingTpl(null);
+    setTplName('');
+    setTplDesc('');
+    setDraftItems([{ title: '', type: 'out', amount: '', checklistEnabled: false }]);
+    setCreateOpen(true);
+  };
+
+  const openEdit = (tpl: TransactionTemplate) => {
+    setEditingTpl(tpl);
+    setTplName(tpl.name);
+    setTplDesc(tpl.description ?? '');
+    setDraftItems(
+      tpl.items.map((it) => ({
+        id: it.id,
+        title: it.title,
+        type: it.type,
+        amount: String(it.amount),
+        checklistEnabled: it.checklistEnabled,
+        children: it.children,
+      }))
+    );
+    setCreateOpen(true);
+  };
+
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!tplName.trim()) return;
     const valid: TemplateItem[] = draftItems
       .filter((d) => d.title.trim() && Number(d.amount) > 0)
       .map((d) => ({
-        id: uid('ti'),
+        id: d.id || uid('ti'),
         title: d.title.trim(),
         type: d.type,
         amount: Number(d.amount),
         checklistEnabled: d.checklistEnabled,
+        children: d.children,
       }));
     if (valid.length === 0) return;
-    onAddTemplate(tplName.trim(), tplDesc.trim(), valid);
+    if (editingTpl) {
+      onUpdateTemplate(editingTpl.id, tplName.trim(), tplDesc.trim(), valid);
+    } else {
+      onAddTemplate(tplName.trim(), tplDesc.trim(), valid);
+    }
+    setEditingTpl(null);
     setTplName('');
     setTplDesc('');
     setDraftItems([{ title: '', type: 'out', amount: '', checklistEnabled: false }]);
@@ -95,7 +136,7 @@ export const TemplatesPanel: React.FC<Props> = ({
         </div>
 
         <button
-          onClick={() => setCreateOpen(true)}
+          onClick={openCreate}
           className="w-full sm:w-auto px-4 py-2.5 text-xs font-mono-tech uppercase bg-[#0A0A0A] text-white hover:bg-neutral-800 flex items-center justify-center gap-1.5 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
@@ -119,14 +160,24 @@ export const TemplatesPanel: React.FC<Props> = ({
                       <p className="text-xs text-[#737373] mt-0.5">{tpl.description}</p>
                     )}
                   </div>
-                  <button
-                    onClick={() => {
-                      if (confirm(`Hapus template "${tpl.name}"?`)) onDeleteTemplate(tpl.id);
-                    }}
-                    className="p-2 text-[#737373] hover:text-red-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      onClick={() => openEdit(tpl)}
+                      title="Edit Template"
+                      className="p-2 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (confirm(`Hapus template "${tpl.name}"?`)) onDeleteTemplate(tpl.id);
+                      }}
+                      title="Hapus Template"
+                      className="p-2 text-[#737373] hover:text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="mt-3 space-y-1.5 border-t border-[#E5E5E5] pt-3">
@@ -171,7 +222,9 @@ export const TemplatesPanel: React.FC<Props> = ({
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-lg max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
-              <h3 className="text-base font-medium">Buat Template Transaksi</h3>
+              <h3 className="text-base font-medium">
+                {editingTpl ? 'Edit Template Transaksi' : 'Buat Template Transaksi'}
+              </h3>
               <button onClick={() => setCreateOpen(false)} className="p-2 hover:bg-neutral-100 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
@@ -263,21 +316,32 @@ export const TemplatesPanel: React.FC<Props> = ({
                         className="col-span-4 px-2.5 py-2 text-sm border border-[#E5E5E5] bg-white font-mono-tech"
                       />
                     </div>
-                    <label className="flex items-center gap-2 text-xs text-[#737373] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={it.checklistEnabled}
-                        onChange={(e) =>
-                          setDraftItems((p) =>
-                            p.map((x, i) =>
-                              i === idx ? { ...x, checklistEnabled: e.target.checked } : x
+                    <div className="flex items-center justify-between">
+                      <label className="flex items-center gap-2 text-xs text-[#737373] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={it.checklistEnabled}
+                          onChange={(e) =>
+                            setDraftItems((p) =>
+                              p.map((x, i) =>
+                                i === idx ? { ...x, checklistEnabled: e.target.checked } : x
+                              )
                             )
-                          )
-                        }
-                        className="accent-[#0A0A0A]"
-                      />
-                      <span>Aktifkan fitur centang (mulai sebagai Draft)</span>
-                    </label>
+                          }
+                          className="accent-[#0A0A0A]"
+                        />
+                        <span>Aktifkan Checklist Mode</span>
+                      </label>
+                      {draftItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setDraftItems((p) => p.filter((_, i) => i !== idx))}
+                          className="text-[11px] font-mono-tech text-red-600 hover:underline cursor-pointer"
+                        >
+                          Hapus Item
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>

@@ -1102,6 +1102,15 @@ export function App() {
               }));
               notify(`Template "${name}" dibuat`);
             }}
+            onUpdateTemplate={(id, name, description, items) => {
+              setState((p) => ({
+                ...p,
+                templates: p.templates.map((t) =>
+                  t.id === id ? { ...t, name, description, items } : t
+                ),
+              }));
+              notify(`Template "${name}" diperbarui`);
+            }}
             onDeleteTemplate={(id) =>
               setState((p) => ({ ...p, templates: p.templates.filter((t) => t.id !== id) }))
             }
