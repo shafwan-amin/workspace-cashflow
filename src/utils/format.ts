@@ -17,8 +17,8 @@ export function formatIDR(amount: number): string {
 export function formatCompactIDR(amount: number): string {
   const abs = Math.abs(amount);
   const sign = amount < 0 ? '-' : '';
-  if (abs >= 1_000_000_000) return `${sign}Rp ${(abs / 1_000_000_000).toFixed(1)}M`;
-  if (abs >= 1_000_000) return `${sign}Rp ${(abs / 1_000_000).toFixed(1)}jt`;
+  if (abs >= 1_000_000_000) return `${sign}Rp ${(abs / 1_000_000_000).toFixed(3)}M`;
+  if (abs >= 1_000_000) return `${sign}Rp ${(abs / 1_000_000).toFixed(3)}jt`;
   if (abs >= 1_000) return `${sign}Rp ${(abs / 1_000).toFixed(0)}rb`;
   return `${sign}Rp ${abs}`;
 }
