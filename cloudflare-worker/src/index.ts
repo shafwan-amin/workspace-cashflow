@@ -173,6 +173,11 @@ async function ensureTables(db: D1Database) {
       'CREATE TABLE IF NOT EXISTS user_tokens (token TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL, created_at TEXT NOT NULL)'
     )
     .run();
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS oauth_codes (code TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL, redirect_uri TEXT NOT NULL, code_challenge TEXT, created_at TEXT NOT NULL)'
+    )
+    .run();
 }
 
 async function loadState(env: Env): Promise<CashflowState> {
@@ -688,11 +693,106 @@ async function executeTool(
   }
 }
 
+const GOOGLE_CLIENT_ID = '625304870566-58rem7tnuoipiu4oak0p7kgkakuj2h2b.apps.googleusercontent.com';
+
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, Mcp-Session-Id',
 };
+
+async function verifyPkce(codeVerifier: string, codeChallenge: string): Promise<boolean> {
+  const data = new TextEncoder().encode(codeVerifier);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  const base64 = btoa(String.fromCharCode(...new Uint8Array(digest)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+  return base64 === codeChallenge || codeVerifier === codeChallenge;
+}
+
+function renderOAuthAuthorizeHtml(params: {
+  redirectUri: string;
+  state: string;
+  codeChallenge: string;
+  clientId: string;
+}): string {
+  const safeRedirect = JSON.stringify(params.redirectUri);
+  const safeState = JSON.stringify(params.state);
+  const safeChallenge = JSON.stringify(params.codeChallenge);
+  return `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HALDEN // Authorize MCP Access</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    body { font-family: Inter, -apple-system, sans-serif; background: #FAFAFA; color: #0A0A0A; margin: 0; display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 20px; }
+    .card { background: #fff; border: 1px solid #0A0A0A; max-width: 420px; width: 100%; padding: 32px; }
+    .mono { font-family: ui-monospace, monospace; font-size: 11px; color: #737373; letter-spacing: 0.14em; text-transform: uppercase; }
+    h1 { font-size: 20px; font-weight: 500; margin: 8px 0 12px; }
+    p { font-size: 13px; color: #525252; line-height: 1.5; margin-bottom: 24px; }
+    .err { color: #dc2626; font-size: 12px; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="mono">HALDEN // MCP OAUTH 2.0</div>
+    <h1>Authorize Workspace Cashflow MCP</h1>
+    <p>Sign in with your Google account to grant scoped access to your workspaces only.</p>
+    <div id="gsi-btn"></div>
+    <div id="err" class="err"></div>
+  </div>
+  <script>
+    const REDIRECT_URI = ${safeRedirect};
+    const STATE = ${safeState};
+    const CODE_CHALLENGE = ${safeChallenge};
+
+    function initGsi() {
+      if (!window.google?.accounts?.id) {
+        setTimeout(initGsi, 200);
+        return;
+      }
+      window.google.accounts.id.initialize({
+        client_id: ${JSON.stringify(GOOGLE_CLIENT_ID)},
+        callback: async (response) => {
+          try {
+            const res = await fetch('/oauth/approve', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                idToken: response.credential,
+                redirectUri: REDIRECT_URI,
+                codeChallenge: CODE_CHALLENGE
+              })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.code) {
+              document.getElementById('err').textContent = data.error || 'Authorization failed';
+              return;
+            }
+            const target = new URL(REDIRECT_URI);
+            target.searchParams.set('code', data.code);
+            if (STATE) target.searchParams.set('state', STATE);
+            window.location.href = target.toString();
+          } catch (e) {
+            document.getElementById('err').textContent = 'Network error during authorization';
+          }
+        }
+      });
+      window.google.accounts.id.renderButton(document.getElementById('gsi-btn'), {
+        theme: 'filled_black',
+        size: 'large',
+        width: 320,
+        text: 'continue_with'
+      });
+    }
+    initGsi();
+  </script>
+</body>
+</html>`;
+}
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -707,8 +807,136 @@ export default {
         {
           status: 'ok',
           service: 'workspace-cashflow-worker',
-          authMode: 'user-scoped-bearer',
+          authMode: 'oauth2-and-user-scoped-bearer',
           d1Bound: Boolean(env.CASHFLOW_DB),
+        },
+        { headers: CORS }
+      );
+    }
+
+    const origin = url.origin;
+
+    // MCP OAuth 2.0 Discovery (RFC 9728 & RFC 8414)
+    if (
+      url.pathname === '/.well-known/oauth-protected-resource' ||
+      url.pathname === '/.well-known/oauth-protected-resource/mcp'
+    ) {
+      return Response.json(
+        {
+          resource: `${origin}/mcp`,
+          authorization_servers: [origin],
+          bearer_methods_supported: ['header'],
+        },
+        { headers: CORS }
+      );
+    }
+
+    if (url.pathname === '/.well-known/oauth-authorization-server') {
+      return Response.json(
+        {
+          issuer: origin,
+          authorization_endpoint: `${origin}/oauth/authorize`,
+          token_endpoint: `${origin}/oauth/token`,
+          registration_endpoint: `${origin}/oauth/register`,
+          response_types_supported: ['code'],
+          grant_types_supported: ['authorization_code'],
+          code_challenge_methods_supported: ['S256', 'plain'],
+          token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+        },
+        { headers: CORS }
+      );
+    }
+
+    if (url.pathname === '/oauth/register' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      return Response.json(
+        {
+          client_id: uid('hwc_client'),
+          client_secret: uid('hwc_secret'),
+          client_id_issued_at: Math.floor(Date.now() / 1000),
+          redirect_uris: body.redirect_uris || [],
+          token_endpoint_auth_method: 'none',
+          grant_types: ['authorization_code'],
+          response_types: ['code'],
+        },
+        { status: 201, headers: CORS }
+      );
+    }
+
+    if (url.pathname === '/oauth/authorize' && request.method === 'GET') {
+      const redirectUri = url.searchParams.get('redirect_uri') || '';
+      const state = url.searchParams.get('state') || '';
+      const codeChallenge = url.searchParams.get('code_challenge') || '';
+      const clientId = url.searchParams.get('client_id') || '';
+      return new Response(
+        renderOAuthAuthorizeHtml({ redirectUri, state, codeChallenge, clientId }),
+        { headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+      );
+    }
+
+    if (url.pathname === '/oauth/approve' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        idToken?: string;
+        redirectUri?: string;
+        codeChallenge?: string;
+      };
+      if (!body.idToken) {
+        return Response.json({ error: 'idToken required' }, { status: 400, headers: CORS });
+      }
+      const user = await verifyGoogleIdToken(body.idToken);
+      if (!user) {
+        return Response.json({ error: 'Invalid Google ID token' }, { status: 401, headers: CORS });
+      }
+      const code = uid('hwc_code');
+      const now = new Date().toISOString();
+      if (env.CASHFLOW_DB) {
+        await ensureTables(env.CASHFLOW_DB);
+        await env.CASHFLOW_DB.prepare(
+          'INSERT INTO oauth_codes (code, email, name, redirect_uri, code_challenge, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+        )
+          .bind(code, user.email, user.name, body.redirectUri || '', body.codeChallenge || '', now)
+          .run();
+      }
+      return Response.json({ code }, { headers: CORS });
+    }
+
+    if (url.pathname === '/oauth/token' && request.method === 'POST') {
+      const contentType = request.headers.get('Content-Type') || '';
+      let params: Record<string, string> = {};
+      if (contentType.includes('application/x-www-form-urlencoded')) {
+        const text = await request.text();
+        params = Object.fromEntries(new URLSearchParams(text).entries());
+      } else {
+        params = (await request.json().catch(() => ({}))) as Record<string, string>;
+      }
+      const code = params.code || '';
+      const codeVerifier = params.code_verifier || '';
+      if (!code || !env.CASHFLOW_DB) {
+        return Response.json({ error: 'invalid_grant' }, { status: 400, headers: CORS });
+      }
+      await ensureTables(env.CASHFLOW_DB);
+      const row = await env.CASHFLOW_DB.prepare(
+        'SELECT email, name, code_challenge FROM oauth_codes WHERE code = ?'
+      )
+        .bind(code)
+        .first<{ email: string; name: string; code_challenge: string }>();
+
+      if (!row) {
+        return Response.json({ error: 'invalid_grant' }, { status: 400, headers: CORS });
+      }
+      if (row.code_challenge && codeVerifier) {
+        const ok = await verifyPkce(codeVerifier, row.code_challenge);
+        if (!ok) {
+          return Response.json({ error: 'invalid_grant' }, { status: 400, headers: CORS });
+        }
+      }
+      await env.CASHFLOW_DB.prepare('DELETE FROM oauth_codes WHERE code = ?').bind(code).run();
+      const accessToken = await issueUserToken(env, { email: row.email, name: row.name });
+      return Response.json(
+        {
+          access_token: accessToken,
+          token_type: 'Bearer',
+          expires_in: 2592000,
         },
         { headers: CORS }
       );
@@ -771,7 +999,7 @@ export default {
             status: 401,
             headers: {
               ...CORS,
-              'WWW-Authenticate': 'Bearer realm="workspace-cashflow-mcp"',
+              'WWW-Authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
             },
           }
         );
