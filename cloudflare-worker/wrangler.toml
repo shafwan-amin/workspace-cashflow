@@ -1,0 +1,10 @@
+name = "workspace-cashflow-mcp"
+main = "src/index.ts"
+compatibility_date = "2025-02-14"
+
+# Bind a Cloudflare KV namespace for persistent shared storage (Web App + MCP)
+# Run: npx wrangler kv namespace create CASHFLOW_KV
+# Then replace the id below with your KV namespace ID
+[[kv_namespaces]]
+binding = "CASHFLOW_KV"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
