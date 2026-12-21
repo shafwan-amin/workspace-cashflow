@@ -88,12 +88,9 @@ export const TemplatesPanel: React.FC<Props> = ({
     <section className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <p className="font-mono-tech text-[10px] uppercase tracking-[0.2em] text-[#737373]">
-            04 // TRANSACTION TEMPLATES
-          </p>
           <h2 className="text-lg font-medium tracking-tight">Template Transaksi</h2>
           <p className="text-xs text-[#737373] mt-0.5">
-            Pilih template → pilih rekening & level folder (parent/nested) → sesuaikan → apply.
+            Pilih template → pilih rekening & level folder → sesuaikan → apply.
           </p>
         </div>
 

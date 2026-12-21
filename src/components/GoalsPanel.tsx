@@ -73,11 +73,8 @@ export const GoalsPanel: React.FC<Props> = ({
     <section className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <p className="font-mono-tech text-[10px] uppercase tracking-[0.2em] text-[#737373]">
-            03 // GAMIFIED GOALS & DYNAMIC MILESTONES
-          </p>
           <h2 className="text-lg font-medium tracking-tight">
-            {showArchived ? 'Goal Diarsipkan' : 'Target & Level Milestone'}
+            {showArchived ? 'Goal Diarsipkan' : 'Target & Milestone'}
           </h2>
         </div>
 

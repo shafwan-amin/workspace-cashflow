@@ -45,17 +45,9 @@ export const FuturisticPieChart: React.FC<Props> = ({ slices, onSelectAccount })
   return (
     <div className="bg-[#0A0A0A] text-white border border-[#0A0A0A] bg-halden-dark-grid p-6 md:p-8">
       <div className="flex items-center justify-between mb-6">
-        <div>
-          <p className="font-mono-tech text-[10px] uppercase tracking-[0.2em] text-neutral-400">
-            01 // TOTAL LIQUIDITY TELEMETRY
-          </p>
-          <h2 className="text-lg font-light tracking-tight mt-0.5">
-            Distribusi Saldo Rekening
-          </h2>
-        </div>
-        <span className="font-mono-tech text-[10px] px-2.5 py-1 border border-white/15 text-emerald-400 uppercase tracking-wider">
-          LIVE SYNC
-        </span>
+        <h2 className="text-lg font-light tracking-tight">
+          Distribusi Saldo Rekening
+        </h2>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
@@ -134,7 +126,7 @@ export const FuturisticPieChart: React.FC<Props> = ({ slices, onSelectAccount })
         <div className="lg:col-span-7 space-y-2.5">
           <div className="flex items-baseline justify-between pb-3 border-b border-white/10">
             <span className="font-mono-tech text-[10px] uppercase tracking-widest text-neutral-400">
-              NET WORTH (EXACT)
+              TOTAL SALDO
             </span>
             <span className="font-mono-tech text-xl font-medium tracking-tight">
               {formatIDR(total)}

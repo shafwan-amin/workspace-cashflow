@@ -19,7 +19,7 @@ export const SEED_STATE: AppState = {
     },
     {
       id: 'ws_studio',
-      name: 'Halden Studio Ops',
+      name: 'Studio Ops',
       code: 'WS_002',
       members: [
         { email: 'amin@gmail.com', name: 'Amin', invitedAt: '2026-11-01T10:00:00Z' },

@@ -176,52 +176,35 @@ export const GmailLoginScreen: React.FC<Props> = ({ onLogin }) => {
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] bg-halden-grid flex flex-col justify-between p-5 sm:p-10">
-      {/* Top Architectural Bar */}
+      {/* Top Bar */}
       <header className="flex items-center justify-between border-b border-[#E5E5E5] pb-4">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 bg-[#0A0A0A] text-white flex items-center justify-center">
             <Layers className="w-4 h-4" />
           </div>
-          <span className="font-semibold tracking-tight text-sm uppercase">HALDEN // CASHFLOW</span>
+          <span className="font-semibold tracking-tight text-sm uppercase">Workspace Cashflow</span>
         </div>
-        <span className="font-mono-tech text-[10px] sm:text-[11px] text-[#737373] uppercase tracking-widest">
-          GOOGLE SSO // WORKSPACE
-        </span>
       </header>
 
       {/* Main Centered Auth Grid */}
       <main className="max-w-4xl w-full mx-auto my-8 sm:my-12 grid grid-cols-1 md:grid-cols-12 border border-[#E5E5E5] bg-white">
         {/* Left Editorial Column */}
-        <div className="md:col-span-6 p-7 sm:p-10 border-b md:border-b-0 md:border-r border-[#E5E5E5] flex flex-col justify-between bg-[#0A0A0A] text-white bg-halden-dark-grid">
+        <div className="md:col-span-6 p-7 sm:p-10 border-b md:border-b-0 md:border-r border-[#E5E5E5] flex flex-col justify-center bg-[#0A0A0A] text-white bg-halden-dark-grid">
           <div>
-            <p className="font-mono-tech text-[11px] uppercase tracking-[0.2em] text-neutral-400 mb-5">
-              NO_001 // TREASURY ARCHITECTURE
-            </p>
             <h1 className="text-2xl sm:text-4xl font-light tracking-tight leading-[1.15] mb-4">
-              Precision cashflow across every account.
+              Kelola cashflow setiap rekening dalam satu tempat.
             </h1>
             <p className="text-sm text-neutral-400 leading-relaxed">
-              Kelola berbagai rekening, sub-transaksi tak terbatas, gamifikasi milestone goal,
-              template, tagihan, dan kolaborasi workspace dalam satu ruang kerja minimalis.
+              Catat pemasukan, pengeluaran, sub-transaksi, target tabungan, template, dan tagihan
+              bersama tim di workspace Anda.
             </p>
-          </div>
-
-          <div className="mt-8 pt-5 border-t border-white/15 space-y-2 font-mono-tech text-[10px] sm:text-[11px] text-neutral-400">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span>GOOGLE SINGLE SIGN-ON (OAUTH 2.0 / OIDC)</span>
-            </div>
-            <div>AUTO-RESUME LATEST VISITED WORKSPACE</div>
           </div>
         </div>
 
         {/* Right Sign-in Column */}
         <div className="md:col-span-6 p-7 sm:p-10 flex flex-col justify-between gap-6">
           <div>
-            <div className="flex items-center justify-between mb-2">
-              <p className="font-mono-tech text-[10px] uppercase tracking-[0.18em] text-[#737373]">
-                SINGLE SIGN-ON
-              </p>
+            <div className="flex items-center justify-end mb-2">
               <button
                 type="button"
                 onClick={() => setShowConfig((v) => !v)}
@@ -231,9 +214,9 @@ export const GmailLoginScreen: React.FC<Props> = ({ onLogin }) => {
                 <span>{showConfig ? 'Tutup Config' : 'OAuth Config'}</span>
               </button>
             </div>
-            <h2 className="text-xl font-medium tracking-tight mb-2">Sign in with Google</h2>
+            <h2 className="text-xl font-medium tracking-tight mb-2">Masuk dengan Google</h2>
             <p className="text-xs text-[#737373] mb-6">
-              Masuk dengan akun Google Anda untuk mengakses workspace dan mencatat audit log transaksi secara otomatis.
+              Masuk dengan akun Google untuk mengakses workspace Anda.
             </p>
 
             {/* Official Google Sign-In Button Area */}
@@ -327,9 +310,8 @@ export const GmailLoginScreen: React.FC<Props> = ({ onLogin }) => {
         </div>
       </main>
 
-      <footer className="flex items-center justify-between border-t border-[#E5E5E5] pt-4 font-mono-tech text-[10px] text-[#737373] uppercase">
-        <span>HALDEN DESIGN SYSTEM // MINIMALIST TREASURY</span>
-        <span>GOOGLE IDENTITY SERVICES</span>
+      <footer className="border-t border-[#E5E5E5] pt-4 text-[11px] text-[#737373]">
+        <span>Workspace Cashflow</span>
       </footer>
     </div>
   );

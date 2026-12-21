@@ -80,9 +80,6 @@ export const AccountsPanel: React.FC<Props> = ({
     <section className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <p className="font-mono-tech text-[10px] uppercase tracking-[0.2em] text-[#737373]">
-            02 // ACCOUNTS LEDGER
-          </p>
           <h2 className="text-lg font-medium tracking-tight">
             {showArchived ? 'Rekening Diarsipkan' : 'Daftar Rekening'}
           </h2>
