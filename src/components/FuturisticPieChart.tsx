@@ -43,7 +43,7 @@ export const FuturisticPieChart: React.FC<Props> = ({ slices, onSelectAccount })
   const activeSlice = segments.find((s) => s.id === hoveredId) ?? null;
 
   return (
-    <div className="bg-[#0A0A0A] text-white border border-[#0A0A0A] bg-halden-dark-grid p-6 md:p-8">
+    <div className="pie-dark-panel bg-[#0A0A0A] text-white border border-[#0A0A0A] bg-halden-dark-grid p-6 md:p-8">
       <div className="flex items-center justify-between mb-6">
         <h2 className="text-lg font-light tracking-tight">
           Distribusi Saldo Rekening
@@ -107,13 +107,13 @@ export const FuturisticPieChart: React.FC<Props> = ({ slices, onSelectAccount })
 
             {/* Center Telemetry Readout */}
             <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-8">
-              <span className="font-mono-tech text-[9px] uppercase tracking-[0.2em] text-neutral-400">
+              <span className="font-mono-tech text-[9px] uppercase tracking-[0.2em] text-white/75">
                 {activeSlice ? activeSlice.label : 'TOTAL SALDO'}
               </span>
-              <span className="font-mono-tech text-lg font-semibold tracking-tight mt-1">
+              <span className="font-mono-tech text-lg font-semibold tracking-tight mt-1 text-white">
                 {activeSlice ? formatCompactIDR(activeSlice.value) : formatCompactIDR(total)}
               </span>
-              <span className="font-mono-tech text-[10px] text-emerald-400 mt-0.5">
+              <span className="font-mono-tech text-[10px] text-emerald-300 mt-0.5">
                 {activeSlice
                   ? `${activeSlice.percent.toFixed(1)}% PORSI`
                   : `${slices.length} REKENING AKTIF`}
@@ -125,7 +125,7 @@ export const FuturisticPieChart: React.FC<Props> = ({ slices, onSelectAccount })
         {/* Proportional Legend & Breakdown */}
         <div className="lg:col-span-7 space-y-2.5">
           <div className="flex items-baseline justify-between pb-3 border-b border-white/10">
-            <span className="font-mono-tech text-[10px] uppercase tracking-widest text-neutral-400">
+            <span className="font-mono-tech text-[10px] uppercase tracking-widest text-white/75">
               TOTAL SALDO
             </span>
             <span className="font-mono-tech text-xl font-medium tracking-tight">
@@ -160,12 +160,12 @@ export const FuturisticPieChart: React.FC<Props> = ({ slices, onSelectAccount })
                       />
                       <div className="truncate">
                         <div className="text-sm font-medium text-white truncate">{s.label}</div>
-                        <div className="font-mono-tech text-[10px] text-neutral-400">{s.bank}</div>
+                        <div className="font-mono-tech text-[10px] text-white/75">{s.bank}</div>
                       </div>
                     </div>
                     <div className="text-right shrink-0 ml-4">
-                      <div className="font-mono-tech text-sm">{formatIDR(s.value)}</div>
-                      <div className="font-mono-tech text-[10px] text-neutral-400">
+                      <div className="font-mono-tech text-sm text-white">{formatIDR(s.value)}</div>
+                      <div className="font-mono-tech text-[10px] text-white/75">
                         {pct.toFixed(1)}%
                       </div>
                     </div>

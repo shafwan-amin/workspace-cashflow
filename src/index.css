@@ -37,6 +37,11 @@
   background-color: var(--theme-accent) !important;
   color: var(--theme-accent-fg) !important;
 }
+.theme-app .pie-dark-panel {
+  background-color: #0A0A0A !important;
+  color: #FFFFFF !important;
+  border-color: var(--theme-border) !important;
+}
 .theme-app .bg-\[\#0A0A0A\] .text-white,
 .theme-app .bg-\[\#0A0A0A\].text-white {
   color: var(--theme-accent-fg) !important;
