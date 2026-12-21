@@ -84,7 +84,16 @@ interface CashflowState {
     id: string;
     workspaceId: string;
     title: string;
-    items: Array<{ id: string; title: string; amount: number; dueDay: number }>;
+    items: Array<{
+      id: string;
+      title: string;
+      amount: number;
+      dueDay: number;
+      month?: string | null;
+      status?: 'unpaid' | 'paid';
+      paidAt?: string | null;
+      notes?: string | null;
+    }>;
     createdAt: string;
   }>;
 }
@@ -744,8 +753,16 @@ const TOOLS = [
   // 7. Bills (Tagihan)
   {
     name: 'list_bill_groups',
-    description: 'List bill groups (Tagihan) with items, amounts, and due days',
-    inputSchema: { type: 'object', properties: { workspaceId: { type: 'string' } } },
+    description:
+      'List bill groups (Tagihan) with monthly schedule, paid/unpaid status, optional month/status filters, and summary totals',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspaceId: { type: 'string' },
+        month: { type: 'string', description: 'Optional YYYY-MM filter' },
+        status: { type: 'string', enum: ['unpaid', 'paid', 'all'], description: 'Default all' },
+      },
+    },
   },
   {
     name: 'create_bill_group',
@@ -756,7 +773,22 @@ const TOOLS = [
       properties: {
         workspaceId: { type: 'string' },
         title: { type: 'string' },
-        items: { type: 'array', items: { type: 'object' } },
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['title', 'amount', 'dueDay'],
+            properties: {
+              title: { type: 'string' },
+              amount: { type: 'number' },
+              dueDay: { type: 'number' },
+              month: { type: ['string', 'null'] },
+              status: { type: 'string', enum: ['unpaid', 'paid'] },
+              paidAt: { type: ['string', 'null'] },
+              notes: { type: ['string', 'null'] },
+            },
+          },
+        },
       },
     },
   },
@@ -769,7 +801,38 @@ const TOOLS = [
       properties: {
         billGroupId: { type: 'string' },
         title: { type: 'string' },
-        items: { type: 'array', items: { type: 'object' } },
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              title: { type: 'string' },
+              amount: { type: 'number' },
+              dueDay: { type: 'number' },
+              month: { type: ['string', 'null'] },
+              status: { type: 'string', enum: ['unpaid', 'paid'] },
+              paidAt: { type: ['string', 'null'] },
+              notes: { type: ['string', 'null'] },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: 'update_bill_item_status',
+    description:
+      'Toggle or set a bill item status (paid/unpaid) without generating an OUT transaction or deducting account balance',
+    inputSchema: {
+      type: 'object',
+      required: ['billGroupId', 'billItemId', 'status'],
+      properties: {
+        billGroupId: { type: 'string' },
+        billItemId: { type: 'string' },
+        status: { type: 'string', enum: ['paid', 'unpaid'] },
+        paidAt: { type: ['string', 'null'] },
+        notes: { type: ['string', 'null'] },
       },
     },
   },
@@ -1370,20 +1433,99 @@ async function executeTool(
     }
 
     // Bills (Tagihan)
-    case 'list_bill_groups':
-      return { workspaceId: ws.id, billGroups: db.billGroups.filter((b) => b.workspaceId === ws.id) };
+    case 'list_bill_groups': {
+      const filterMonth = typeof args.month === 'string' && args.month.trim() ? args.month.trim() : null;
+      const filterStatus =
+        args.status === 'paid' || args.status === 'unpaid' ? args.status : 'all';
+
+      let rootTotal = 0;
+      let rootPaid = 0;
+      let rootUnpaid = 0;
+      let rootCount = 0;
+      let rootUnpaidCount = 0;
+
+      const groups = db.billGroups
+        .filter((b) => b.workspaceId === ws.id)
+        .map((group) => {
+          const normalizedItems = group.items
+            .map((it) => {
+              const status: 'paid' | 'unpaid' = it.status === 'paid' ? 'paid' : 'unpaid';
+              return {
+                ...it,
+                month: it.month ?? null,
+                status,
+                paidAt: it.paidAt ?? null,
+                notes: it.notes ?? null,
+              };
+            })
+            .filter((it) => {
+              if (filterMonth && it.month !== filterMonth) return false;
+              if (filterStatus !== 'all' && it.status !== filterStatus) return false;
+              return true;
+            });
+
+          const totalAmount = normalizedItems.reduce((s, i) => s + i.amount, 0);
+          const paidAmount = normalizedItems
+            .filter((i) => i.status === 'paid')
+            .reduce((s, i) => s + i.amount, 0);
+          const unpaidAmount = totalAmount - paidAmount;
+          const unpaidCount = normalizedItems.filter((i) => i.status === 'unpaid').length;
+
+          rootTotal += totalAmount;
+          rootPaid += paidAmount;
+          rootUnpaid += unpaidAmount;
+          rootCount += normalizedItems.length;
+          rootUnpaidCount += unpaidCount;
+
+          return {
+            ...group,
+            items: normalizedItems,
+            summary: {
+              totalAmount,
+              paidAmount,
+              unpaidAmount,
+              itemCount: normalizedItems.length,
+              unpaidCount,
+            },
+          };
+        });
+
+      return {
+        workspaceId: ws.id,
+        summary: {
+          totalAmount: rootTotal,
+          paidAmount: rootPaid,
+          unpaidAmount: rootUnpaid,
+          itemCount: rootCount,
+          unpaidCount: rootUnpaidCount,
+        },
+        billGroups: groups,
+      };
+    }
     case 'create_bill_group': {
       const rawItems = (args.items as Array<Record<string, unknown>>) || [];
       const group = {
         id: uid('bill'),
         workspaceId: ws.id,
         title: String(args.title),
-        items: rawItems.map((it) => ({
-          id: uid('bi'),
-          title: String(it.title || 'Tagihan'),
-          amount: Number(it.amount || 0),
-          dueDay: Math.min(31, Math.max(1, Number(it.dueDay || 1))),
-        })),
+        items: rawItems.map((it) => {
+          const status: 'paid' | 'unpaid' = it.status === 'paid' ? 'paid' : 'unpaid';
+          return {
+            id: uid('bi'),
+            title: String(it.title || 'Tagihan'),
+            amount: Number(it.amount || 0),
+            dueDay: Math.min(31, Math.max(1, Number(it.dueDay || 1))),
+            month: typeof it.month === 'string' && it.month ? it.month : null,
+            status,
+            paidAt:
+              typeof it.paidAt === 'string' && it.paidAt
+                ? it.paidAt
+                : status === 'paid'
+                  ? todayISO()
+                  : null,
+            notes: typeof it.notes === 'string' && it.notes ? it.notes : null,
+          };
+        }),
         createdAt: now,
       };
       db.billGroups.push(group);
@@ -1397,15 +1539,48 @@ async function executeTool(
       }
       if (args.title !== undefined) group.title = String(args.title);
       if (Array.isArray(args.items)) {
-        group.items = (args.items as Array<Record<string, unknown>>).map((it) => ({
-          id: String(it.id || uid('bi')),
-          title: String(it.title || 'Tagihan'),
-          amount: Number(it.amount || 0),
-          dueDay: Math.min(31, Math.max(1, Number(it.dueDay || 1))),
-        }));
+        group.items = (args.items as Array<Record<string, unknown>>).map((it) => {
+          const status: 'paid' | 'unpaid' = it.status === 'paid' ? 'paid' : 'unpaid';
+          return {
+            id: String(it.id || uid('bi')),
+            title: String(it.title || 'Tagihan'),
+            amount: Number(it.amount || 0),
+            dueDay: Math.min(31, Math.max(1, Number(it.dueDay || 1))),
+            month: typeof it.month === 'string' && it.month ? it.month : null,
+            status,
+            paidAt:
+              typeof it.paidAt === 'string' && it.paidAt
+                ? it.paidAt
+                : status === 'paid'
+                  ? todayISO()
+                  : null,
+            notes: typeof it.notes === 'string' && it.notes ? it.notes : null,
+          };
+        });
       }
       await saveState(env, db);
       return { updated: group };
+    }
+    case 'update_bill_item_status': {
+      const group = db.billGroups.find((g) => g.id === args.billGroupId);
+      if (!group || !authorizedWsIds.has(group.workspaceId)) {
+        return { error: 'Forbidden: bill group not found or access denied' };
+      }
+      const item = group.items.find((i) => i.id === args.billItemId);
+      if (!item) {
+        return { error: 'Bill item not found' };
+      }
+      const nextStatus: 'paid' | 'unpaid' = args.status === 'paid' ? 'paid' : 'unpaid';
+      item.status = nextStatus;
+      item.paidAt =
+        nextStatus === 'paid'
+          ? (typeof args.paidAt === 'string' && args.paidAt ? args.paidAt : todayISO())
+          : null;
+      if (args.notes !== undefined) {
+        item.notes = typeof args.notes === 'string' && args.notes ? args.notes : null;
+      }
+      await saveState(env, db);
+      return { billGroupId: group.id, item };
     }
     case 'delete_bill_group': {
       const group = db.billGroups.find((g) => g.id === args.billGroupId);
@@ -1432,6 +1607,15 @@ async function executeTool(
       const checklistEnabled = Boolean(args.checklistEnabled);
       const d = (args.date as string | undefined) || todayISO();
       const month = (args.month as string | undefined) || d.slice(0, 7);
+
+      // Mark selected bill items as paid
+      for (const item of group.items) {
+        if (ids.includes(item.id)) {
+          item.status = 'paid';
+          item.paidAt = d;
+        }
+      }
+
       const created = selected.map((item) => ({
         id: uid('tx'),
         workspaceId: acc.workspaceId,
@@ -1452,7 +1636,7 @@ async function executeTool(
       }));
       db.transactions.push(...created);
       await saveState(env, db);
-      return { generatedCount: created.length, transactions: created };
+      return { generatedCount: created.length, transactions: created, updatedBillGroup: group };
     }
     default:
       return { error: `Unknown tool: ${name}` };

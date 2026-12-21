@@ -595,6 +595,8 @@ export function App() {
   ) => {
     if (!activeWorkspaceId) return;
     const nowIso = new Date().toISOString();
+    const paidDate = date ?? todayISO();
+    const paidIds = new Set(items.map((i) => i.id));
     const created: Transaction[] = items.map((item) => ({
       id: uid('tx'),
       workspaceId: activeWorkspaceId,
@@ -613,8 +615,21 @@ export function App() {
       logs: [{ id: uid('log'), action: 'created (from tagihan)', by: actorName, at: nowIso }],
       createdAt: nowIso,
     }));
-    setState((prev) => ({ ...prev, transactions: [...prev.transactions, ...created] }));
-    notify(`${created.length} transaksi tagihan otomatis dibuat`);
+    setState((prev) => ({
+      ...prev,
+      transactions: [...prev.transactions, ...created],
+      billGroups: prev.billGroups.map((g) =>
+        g.id === billGroupId
+          ? {
+              ...g,
+              items: g.items.map((it) =>
+                paidIds.has(it.id) ? { ...it, status: 'paid', paidAt: paidDate } : it
+              ),
+            }
+          : g
+      ),
+    }));
+    notify(`${created.length} transaksi tagihan otomatis dibuat & ditandai Paid`);
   };
 
   const handleToggleLevelChecklist = (levelKey: string) => {
@@ -1117,6 +1132,28 @@ export function App() {
             onDeleteBillGroup={(id) =>
               setState((p) => ({ ...p, billGroups: p.billGroups.filter((b) => b.id !== id) }))
             }
+            onToggleBillItemStatus={(billGroupId, billItemId, status) => {
+              setState((p) => ({
+                ...p,
+                billGroups: p.billGroups.map((g) =>
+                  g.id === billGroupId
+                    ? {
+                        ...g,
+                        items: g.items.map((it) =>
+                          it.id === billItemId
+                            ? {
+                                ...it,
+                                status,
+                                paidAt: status === 'paid' ? todayISO() : null,
+                              }
+                            : it
+                        ),
+                      }
+                    : g
+                ),
+              }));
+              notify(`Status tagihan diubah menjadi ${status.toUpperCase()}`);
+            }}
           />
         )}
       </main>

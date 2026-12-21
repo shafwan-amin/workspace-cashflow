@@ -131,6 +131,10 @@ export interface BillItem {
   title: string;
   amount: number;
   dueDay: number; // 1 - 31
+  month?: string | null; // YYYY-MM
+  status?: 'unpaid' | 'paid'; // default 'unpaid'
+  paidAt?: string | null; // YYYY-MM-DD
+  notes?: string | null;
 }
 
 export interface BillGroup {
