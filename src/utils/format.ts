@@ -74,6 +74,18 @@ export function computeAccountBalance(account: Account, transactions: Transactio
 }
 
 /**
+ * Compute account balance including ALL active top-level transactions (both done and draft).
+ */
+export function computeAccountBalanceAll(account: Account, transactions: Transaction[]): number {
+  const topLevel = transactions.filter(
+    (t) => t.accountId === account.id && t.parentId === null && !t.archived
+  );
+  return topLevel.reduce((acc, tx) => {
+    return tx.type === 'in' ? acc + tx.amount : acc - tx.amount;
+  }, account.initialBalance);
+}
+
+/**
  * Compute historical average monthly net inflow for an account (minimum Rp 500.000 fallback).
  */
 export function computeHistoricalMonthlyIncrement(

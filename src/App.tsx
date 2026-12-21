@@ -17,6 +17,7 @@ import { SEED_STATE } from './store/seed';
 import { getThemeById } from './themes';
 import {
   computeAccountBalance,
+  computeAccountBalanceAll,
   currentMonthISO,
   todayISO,
   uid,
@@ -863,16 +864,40 @@ export function App() {
     notify(`${generated.length} transaksi dari template berhasil di-apply`);
   };
 
-  // Pie Chart Data
-  const pieSlices = wsAccounts
-    .filter((a) => !a.archived)
-    .map((a) => ({
-      id: a.id,
-      label: a.name,
-      bank: a.bank,
-      value: computeAccountBalance(a, wsTransactions),
-      color: a.accentColor,
-    }));
+  // Pie Chart Data (1: Marked as Done, 2: All Transactions, 3: Unpaid Bills)
+  const activeAccountsForChart = wsAccounts.filter((a) => !a.archived);
+  const pieSlices = activeAccountsForChart.map((a) => ({
+    id: a.id,
+    label: a.name,
+    bank: a.bank,
+    value: computeAccountBalance(a, wsTransactions),
+    color: a.accentColor,
+  }));
+
+  const allTxPieSlices = activeAccountsForChart.map((a) => ({
+    id: a.id,
+    label: a.name,
+    bank: a.bank,
+    value: computeAccountBalanceAll(a, wsTransactions),
+    color: a.accentColor,
+  }));
+
+  const BILL_COLORS = ['#F59E0B', '#EF4444', '#6366F1', '#EC4899', '#14B8A6', '#F97316'];
+  let unpaidItemCount = 0;
+  const unpaidBillSlices = wsBillGroups
+    .map((g, idx) => {
+      const unpaidItems = g.items.filter((it) => it.status !== 'paid');
+      unpaidItemCount += unpaidItems.length;
+      const unpaidSum = unpaidItems.reduce((s, it) => s + it.amount, 0);
+      return {
+        id: g.id,
+        label: g.title,
+        bank: `${unpaidItems.length} item`,
+        value: unpaidSum,
+        color: BILL_COLORS[idx % BILL_COLORS.length],
+      };
+    })
+    .filter((s) => s.value > 0);
 
   const navItems: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
     { key: 'overview', label: 'Overview', icon: <LayoutGrid className="w-4 h-4" /> },
@@ -972,10 +997,14 @@ export function App() {
           <>
             <FuturisticPieChart
               slices={pieSlices}
+              allTxSlices={allTxPieSlices}
+              unpaidBillSlices={unpaidBillSlices}
+              unpaidItemCount={unpaidItemCount}
               onSelectAccount={(accId) => {
                 setSelectedAccountId(accId);
                 setActiveTab('cashflow');
               }}
+              onSelectBills={() => setActiveTab('bills')}
             />
             <OverviewGoalsCard
               goals={wsGoals}
