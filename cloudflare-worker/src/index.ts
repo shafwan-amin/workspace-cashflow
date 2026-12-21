@@ -1744,6 +1744,49 @@ export default {
           { headers: CORS }
         );
       }
+      if (request.method === 'PUT') {
+        const incoming = (await request.json()) as Partial<CashflowState>;
+        const db = await loadState(env);
+        const email = user.email.toLowerCase();
+
+        // Only accept workspaces where the authenticated user is a member
+        const incomingUserWs = (incoming.workspaces || []).filter((w) =>
+          isWorkspaceMember(w, email)
+        );
+        const incomingWsIds = new Set(incomingUserWs.map((w) => w.id));
+
+        // Preserve workspaces this user is NOT a member of (and their data)
+        const otherWs = db.workspaces.filter((w) => !isWorkspaceMember(w, email));
+        const otherWsIds = new Set(otherWs.map((w) => w.id));
+
+        db.workspaces = [...otherWs, ...incomingUserWs];
+        db.accounts = [
+          ...db.accounts.filter((a) => otherWsIds.has(a.workspaceId)),
+          ...(incoming.accounts || []).filter((a) => incomingWsIds.has(a.workspaceId)),
+        ];
+        db.transactions = [
+          ...db.transactions.filter((t) => otherWsIds.has(t.workspaceId)),
+          ...(incoming.transactions || []).filter((t) => incomingWsIds.has(t.workspaceId)),
+        ];
+        db.goals = [
+          ...db.goals.filter((g) => otherWsIds.has(g.workspaceId)),
+          ...(incoming.goals || []).filter((g) => incomingWsIds.has(g.workspaceId)),
+        ];
+        db.templates = [
+          ...db.templates.filter((t) => otherWsIds.has(t.workspaceId)),
+          ...(incoming.templates || []).filter((t) => incomingWsIds.has(t.workspaceId)),
+        ];
+        db.billGroups = [
+          ...db.billGroups.filter((b) => otherWsIds.has(b.workspaceId)),
+          ...(incoming.billGroups || []).filter((b) => incomingWsIds.has(b.workspaceId)),
+        ];
+        if (incoming.latestWorkspaceByEmail?.[email]) {
+          db.latestWorkspaceByEmail[email] = incoming.latestWorkspaceByEmail[email];
+        }
+
+        await saveState(env, db);
+        return Response.json({ ok: true, workspaceCount: incomingUserWs.length }, { headers: CORS });
+      }
     }
 
     if (url.pathname === '/mcp' && request.method === 'POST') {

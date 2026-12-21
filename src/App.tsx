@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutGrid,
   ArrowLeftRight,
@@ -29,6 +29,7 @@ import { BillsPanel } from './components/BillsPanel';
 import { MoveModal } from './components/MoveModal';
 
 const STORAGE_KEY = 'halden_workspace_cashflow_v2';
+const SYNC_API_URL = 'https://workspace-cashflow-mcp.frametip-web.workers.dev/api/state';
 
 type TabKey = 'overview' | 'cashflow' | 'goals' | 'templates' | 'bills';
 
@@ -50,6 +51,10 @@ export function App() {
   const [wsModalOpen, setWsModalOpen] = useState(false);
   const [moveModalOpen, setMoveModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const syncReadyRef = useRef(false);
+  const skipNextPushRef = useRef(false);
+
+  const authToken = state.currentUser?.mcpToken || state.currentUser?.googleIdToken || '';
 
   useEffect(() => {
     try {
@@ -58,6 +63,138 @@ export function App() {
       // ignore
     }
   }, [state]);
+
+  // Pull shared state from Cloudflare D1 on login & window focus
+  useEffect(() => {
+    if (!authToken || !state.currentUser) {
+      syncReadyRef.current = false;
+      return;
+    }
+
+    let cancelled = false;
+    const pullFromCloud = async () => {
+      try {
+        const res = await fetch(SYNC_API_URL, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (!res.ok || cancelled) return;
+        const remote = (await res.json()) as Partial<AppState>;
+        const remoteWs = remote.workspaces ?? [];
+
+        if (remoteWs.length > 0) {
+          skipNextPushRef.current = true;
+          setState((prev) => {
+            if (!prev.currentUser) return prev;
+            const email = prev.currentUser.email.toLowerCase();
+            // Keep any non-member local workspaces untouched, replace member workspaces with D1 truth
+            const otherWs = prev.workspaces.filter(
+              (w) => !w.members.some((m) => m.email.toLowerCase() === email)
+            );
+            const otherWsIds = new Set(otherWs.map((w) => w.id));
+            return {
+              ...prev,
+              latestWorkspaceByEmail: {
+                ...prev.latestWorkspaceByEmail,
+                ...(remote.latestWorkspaceByEmail ?? {}),
+              },
+              workspaces: [...otherWs, ...remoteWs],
+              accounts: [
+                ...prev.accounts.filter((a) => otherWsIds.has(a.workspaceId)),
+                ...(remote.accounts ?? []),
+              ],
+              transactions: [
+                ...prev.transactions.filter((t) => otherWsIds.has(t.workspaceId)),
+                ...(remote.transactions ?? []),
+              ],
+              goals: [
+                ...prev.goals.filter((g) => otherWsIds.has(g.workspaceId)),
+                ...(remote.goals ?? []),
+              ],
+              templates: [
+                ...prev.templates.filter((t) => otherWsIds.has(t.workspaceId)),
+                ...(remote.templates ?? []),
+              ],
+              billGroups: [
+                ...prev.billGroups.filter((b) => otherWsIds.has(b.workspaceId)),
+                ...(remote.billGroups ?? []),
+              ],
+            };
+          });
+        } else {
+          // First-time cloud sync: push user's local workspace(s) to D1 immediately
+          await fetch(SYNC_API_URL, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authToken}`,
+            },
+            body: JSON.stringify({
+              latestWorkspaceByEmail: state.latestWorkspaceByEmail,
+              workspaces: state.workspaces,
+              accounts: state.accounts,
+              transactions: state.transactions,
+              goals: state.goals,
+              templates: state.templates,
+              billGroups: state.billGroups,
+            }),
+          });
+        }
+        syncReadyRef.current = true;
+      } catch {
+        syncReadyRef.current = true;
+      }
+    };
+
+    pullFromCloud();
+    const onFocus = () => {
+      pullFromCloud();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [authToken, state.currentUser?.email]);
+
+  // Push local changes to Cloudflare D1 so MCP (ChatGPT/Gemini) sees them immediately
+  useEffect(() => {
+    if (!authToken || !state.currentUser || !syncReadyRef.current) return;
+    if (skipNextPushRef.current) {
+      skipNextPushRef.current = false;
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      fetch(SYNC_API_URL, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          latestWorkspaceByEmail: state.latestWorkspaceByEmail,
+          workspaces: state.workspaces,
+          accounts: state.accounts,
+          transactions: state.transactions,
+          goals: state.goals,
+          templates: state.templates,
+          billGroups: state.billGroups,
+        }),
+      }).catch(() => {});
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [
+    authToken,
+    state.currentUser,
+    state.latestWorkspaceByEmail,
+    state.workspaces,
+    state.accounts,
+    state.transactions,
+    state.goals,
+    state.templates,
+    state.billGroups,
+  ]);
 
   const notify = (msg: string) => {
     setToast(msg);
