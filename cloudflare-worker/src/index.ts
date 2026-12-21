@@ -1,5 +1,5 @@
 export interface Env {
-  CASHFLOW_KV?: KVNamespace;
+  CASHFLOW_DB?: D1Database;
   MCP_API_KEY?: string;
 }
 
@@ -158,19 +158,33 @@ let memoryFallback: CashflowState = structuredClone(DEFAULT_STATE);
 const uid = (p = 'id') => `${p}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36)}`;
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
+async function ensureTable(db: D1Database) {
+  await db
+    .prepare('CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+    .run();
+}
+
 async function loadState(env: Env): Promise<CashflowState> {
-  if (env.CASHFLOW_KV) {
-    const raw = await env.CASHFLOW_KV.get('state_v1');
-    if (raw) return JSON.parse(raw) as CashflowState;
-    await env.CASHFLOW_KV.put('state_v1', JSON.stringify(DEFAULT_STATE));
+  if (env.CASHFLOW_DB) {
+    await ensureTable(env.CASHFLOW_DB);
+    const row = await env.CASHFLOW_DB.prepare('SELECT value FROM kv_store WHERE key = ?')
+      .bind('state_v1')
+      .first<{ value: string }>();
+    if (row?.value) return JSON.parse(row.value) as CashflowState;
+    await saveState(env, DEFAULT_STATE);
     return structuredClone(DEFAULT_STATE);
   }
   return memoryFallback;
 }
 
 async function saveState(env: Env, state: CashflowState): Promise<void> {
-  if (env.CASHFLOW_KV) {
-    await env.CASHFLOW_KV.put('state_v1', JSON.stringify(state));
+  if (env.CASHFLOW_DB) {
+    await ensureTable(env.CASHFLOW_DB);
+    await env.CASHFLOW_DB.prepare(
+      'INSERT INTO kv_store (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    )
+      .bind('state_v1', JSON.stringify(state))
+      .run();
   } else {
     memoryFallback = state;
   }
@@ -483,7 +497,7 @@ export default {
 
     if (url.pathname === '/health') {
       return Response.json(
-        { status: 'ok', service: 'workspace-cashflow-worker', kvBound: Boolean(env.CASHFLOW_KV) },
+        { status: 'ok', service: 'workspace-cashflow-worker', d1Bound: Boolean(env.CASHFLOW_DB) },
         { headers: CORS }
       );
     }
