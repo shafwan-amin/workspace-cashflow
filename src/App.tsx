@@ -38,6 +38,14 @@ const STORAGE_KEY = 'halden_workspace_cashflow_v2';
 const SYNC_API_URL = 'https://workspace-cashflow-mcp.frametip-web.workers.dev/api/state';
 
 type TabKey = 'overview' | 'cashflow' | 'goals' | 'categories' | 'templates' | 'bills';
+const VALID_TABS: TabKey[] = ['overview', 'cashflow', 'goals', 'categories', 'templates', 'bills'];
+
+function parseRouteFromHash(): { tab: TabKey; accountId: string | null } {
+  const raw = window.location.hash.replace(/^#\/?/, '');
+  const [seg, accountId] = raw.split('/').filter(Boolean);
+  const tab = VALID_TABS.includes(seg as TabKey) ? (seg as TabKey) : 'overview';
+  return { tab, accountId: tab === 'cashflow' && accountId ? accountId : null };
+}
 
 function loadState(): AppState {
   try {
@@ -50,10 +58,11 @@ function loadState(): AppState {
 }
 
 export function App() {
+  const initialRoute = useMemo(() => parseRouteFromHash(), []);
   const [state, setState] = useState<AppState>(loadState);
-  const [activeTab, setActiveTab] = useState<TabKey>('overview');
+  const [activeTab, setActiveTab] = useState<TabKey>(initialRoute.tab);
   const [showArchived, setShowArchived] = useState(false);
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(initialRoute.accountId);
   const [wsModalOpen, setWsModalOpen] = useState(false);
   const [moveModalOpen, setMoveModalOpen] = useState(false);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
@@ -61,6 +70,27 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const syncReadyRef = useRef(false);
   const skipNextPushRef = useRef(false);
+
+  // Sync URL hash with current page/tab (and selected account on cashflow)
+  useEffect(() => {
+    const targetHash =
+      activeTab === 'cashflow' && selectedAccountId
+        ? `#/cashflow/${selectedAccountId}`
+        : `#/${activeTab}`;
+    if (window.location.hash !== targetHash) {
+      window.history.pushState(null, '', targetHash);
+    }
+  }, [activeTab, selectedAccountId]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const next = parseRouteFromHash();
+      setActiveTab(next.tab);
+      if (next.accountId) setSelectedAccountId(next.accountId);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   const authToken = state.currentUser?.mcpToken || state.currentUser?.googleIdToken || '';
 
