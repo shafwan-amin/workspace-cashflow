@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, ArrowRightLeft } from 'lucide-react';
 import { Account } from '../types';
 import { todayISO } from '../utils/format';
+import { SearchableSelect } from './SearchableSelect';
 
 interface Props {
   open: boolean;
@@ -81,40 +82,38 @@ export const MoveModal: React.FC<Props> = ({ open, onClose, accounts, onMove }) 
             <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
               Dari Rekening (OUT)
             </label>
-            <select
+            <SearchableSelect
               value={effectiveFrom}
-              onChange={(e) => {
-                setFromId(e.target.value);
+              onChange={(val) => {
+                setFromId(val);
                 setError('');
               }}
-              className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] bg-white"
-            >
-              {activeAccounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} ({a.bank})
-                </option>
-              ))}
-            </select>
+              placeholder="Cari atau pilih rekening..."
+              options={activeAccounts.map((a) => ({
+                value: a.id,
+                label: `${a.name} (${a.bank})`,
+                color: a.accentColor,
+              }))}
+            />
           </div>
 
           <div>
             <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
               Ke Rekening (IN)
             </label>
-            <select
+            <SearchableSelect
               value={effectiveTo}
-              onChange={(e) => {
-                setToId(e.target.value);
+              onChange={(val) => {
+                setToId(val);
                 setError('');
               }}
-              className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] bg-white"
-            >
-              {activeAccounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} ({a.bank})
-                </option>
-              ))}
-            </select>
+              placeholder="Cari atau pilih rekening..."
+              options={activeAccounts.map((a) => ({
+                value: a.id,
+                label: `${a.name} (${a.bank})`,
+                color: a.accentColor,
+              }))}
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

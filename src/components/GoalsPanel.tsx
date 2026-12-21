@@ -13,6 +13,7 @@ import {
   Pencil,
 } from 'lucide-react';
 import { Account, Goal, Transaction } from '../types';
+import { SearchableSelect } from './SearchableSelect';
 import {
   computeAccountBalance,
   computeGoalMilestones,
@@ -383,17 +384,16 @@ export const GoalsPanel: React.FC<Props> = ({
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                   Rekening
                 </label>
-                <select
+                <SearchableSelect
                   value={accountId}
-                  onChange={(e) => setAccountId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] bg-white focus:border-[#0A0A0A] focus:outline-none"
-                >
-                  {activeAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name} ({a.bank})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setAccountId(val)}
+                  placeholder="Cari atau pilih rekening..."
+                  options={activeAccounts.map((a) => ({
+                    value: a.id,
+                    label: `${a.name} (${a.bank})`,
+                    color: a.accentColor,
+                  }))}
+                />
               </div>
 
               <div>

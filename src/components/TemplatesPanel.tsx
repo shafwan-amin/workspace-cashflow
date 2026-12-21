@@ -3,6 +3,7 @@ import { Plus, Play, Trash2, FolderTree, X, Pencil } from 'lucide-react';
 import { Account, Category, TemplateItem, Transaction, TransactionTemplate, TransactionType } from '../types';
 import { formatIDR, uid } from '../utils/format';
 import { SearchableCategorySelect } from './SearchableCategorySelect';
+import { SearchableSelect } from './SearchableSelect';
 
 interface DraftItem {
   id: string;
@@ -455,20 +456,19 @@ export const TemplatesPanel: React.FC<Props> = ({
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                   1. Pilih Rekening Target
                 </label>
-                <select
+                <SearchableSelect
                   value={targetAccountId}
-                  onChange={(e) => {
-                    setTargetAccountId(e.target.value);
+                  onChange={(val) => {
+                    setTargetAccountId(val);
                     setTargetParentId('');
                   }}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] bg-white"
-                >
-                  {activeAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name} ({a.bank})
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Cari atau pilih rekening..."
+                  options={activeAccounts.map((a) => ({
+                    value: a.id,
+                    label: `${a.name} (${a.bank})`,
+                    color: a.accentColor,
+                  }))}
+                />
               </div>
 
               <div>
@@ -476,18 +476,16 @@ export const TemplatesPanel: React.FC<Props> = ({
                   <FolderTree className="w-3 h-3" />
                   <span>2. Pilih Level Folder Transaksi</span>
                 </label>
-                <select
+                <SearchableSelect
                   value={targetParentId}
-                  onChange={(e) => setTargetParentId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] bg-white"
-                >
-                  <option value="">/ Root (Top-Level Transaksi)</option>
-                  {accountTxs.map((tx) => (
-                    <option key={tx.id} value={tx.id}>
-                      / {getPathLabel(tx)}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setTargetParentId(val)}
+                  emptyOptionLabel="/ Root (Top-Level Transaksi)"
+                  placeholder="Cari atau pilih folder..."
+                  options={accountTxs.map((tx) => ({
+                    value: tx.id,
+                    label: `/ ${getPathLabel(tx)}`,
+                  }))}
+                />
               </div>
 
               <div className="space-y-2">

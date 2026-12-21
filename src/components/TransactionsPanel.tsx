@@ -20,6 +20,7 @@ import {
   FolderTree,
 } from 'lucide-react';
 import { SearchableCategorySelect } from './SearchableCategorySelect';
+import { SearchableSelect } from './SearchableSelect';
 import { Account, BillGroup, BillItem, Category, Transaction, TransactionType } from '../types';
 import {
   computeAccountBalance,
@@ -633,18 +634,18 @@ export const TransactionsPanel: React.FC<Props> = ({
             <FolderTree className="w-3.5 h-3.5" />
             <span>Lihat dari Level:</span>
           </label>
-          <select
+          <SearchableSelect
             value={nestedRootId}
-            onChange={(e) => setNestedRootId(e.target.value)}
-            className="flex-1 px-3 py-1.5 text-xs sm:text-sm border border-[#E5E5E5] bg-white"
-          >
-            <option value="">/ Root (Semua Level)</option>
-            {accountActiveTxs.map((tx) => (
-              <option key={tx.id} value={tx.id}>
-                / {getFolderPathLabel(tx)}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setNestedRootId(val)}
+            emptyOptionLabel="/ Root (Semua Level)"
+            placeholder="Cari atau pilih folder level..."
+            className="flex-1"
+            inputClassName="text-xs sm:text-sm"
+            options={accountActiveTxs.map((tx) => ({
+              value: tx.id,
+              label: `/ ${getFolderPathLabel(tx)}`,
+            }))}
+          />
           <span className="font-mono-tech text-[10px] text-[#737373] shrink-0">
             {nestedTreeRows.length} TRANSAKSI
           </span>
