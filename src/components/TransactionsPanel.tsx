@@ -119,6 +119,10 @@ export const TransactionsPanel: React.FC<Props> = ({
   const [showNestedTx, setShowNestedTx] = useState(false);
   const [nestedRootId, setNestedRootId] = useState<string>('');
 
+  // Pagination (25 records per page + Load More)
+  const PAGE_SIZE = 25;
+  const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+
   const levelKey = `${effectiveAccountId ?? ''}:${currentParentId ?? 'root'}`;
   const isChecklistMode = Boolean(checklistLevels[levelKey]);
 
@@ -126,6 +130,7 @@ export const TransactionsPanel: React.FC<Props> = ({
     onSelectAccount(id);
     setCurrentParentId(null);
     setNestedRootId('');
+    setVisibleLimit(PAGE_SIZE);
   };
 
   // Breadcrumb path
@@ -680,7 +685,7 @@ export const TransactionsPanel: React.FC<Props> = ({
           </div>
         ) : (
           <div className="divide-y divide-[#E5E5E5] border border-[#E5E5E5] bg-white">
-            {nestedTreeRows.map(({ tx, depth }) => {
+            {nestedTreeRows.slice(0, visibleLimit).map(({ tx, depth }) => {
               const childCount = transactions.filter(
                 (c) => c.parentId === tx.id && !c.archived
               ).length;
@@ -867,7 +872,7 @@ export const TransactionsPanel: React.FC<Props> = ({
         </div>
       ) : (
         <div className="divide-y divide-[#E5E5E5] border border-[#E5E5E5] bg-white">
-          {levelTransactions.map((tx) => {
+          {levelTransactions.slice(0, visibleLimit).map((tx) => {
             const childCount = transactions.filter(
               (c) => c.parentId === tx.id && !c.archived
             ).length;
@@ -1054,6 +1059,30 @@ export const TransactionsPanel: React.FC<Props> = ({
           })}
         </div>
       )}
+
+      {/* Pagination & Load More (25 records per page) */}
+      {(() => {
+        const totalRows = showNestedTx ? nestedTreeRows.length : levelTransactions.length;
+        if (totalRows === 0) return null;
+        const shownCount = Math.min(visibleLimit, totalRows);
+        const remaining = totalRows - shownCount;
+        return (
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1 font-mono-tech text-xs text-[#737373]">
+            <span>
+              Menampilkan {shownCount} dari {totalRows} transaksi
+            </span>
+            {remaining > 0 && (
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((v) => v + PAGE_SIZE)}
+                className="w-full sm:w-auto px-4 py-2 border border-[#0A0A0A] bg-white text-[#0A0A0A] hover:bg-[#0A0A0A] hover:text-white transition-colors uppercase cursor-pointer"
+              >
+                Load More (+{Math.min(PAGE_SIZE, remaining)})
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ADD TRANSACTION MODAL */}
       {addOpen && (
