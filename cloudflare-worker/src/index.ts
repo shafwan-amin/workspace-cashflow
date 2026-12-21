@@ -8,6 +8,15 @@ interface AuthenticatedUser {
   name: string;
 }
 
+interface TemplateItem {
+  id: string;
+  title: string;
+  type: 'in' | 'out';
+  amount: number;
+  checklistEnabled: boolean;
+  children?: TemplateItem[];
+}
+
 interface CashflowState {
   activeWorkspaceId: string;
   defaultActorName: string;
@@ -68,13 +77,7 @@ interface CashflowState {
     workspaceId: string;
     name: string;
     description?: string;
-    items: Array<{
-      id: string;
-      title: string;
-      type: 'in' | 'out';
-      amount: number;
-      checklistEnabled: boolean;
-    }>;
+    items: TemplateItem[];
     createdAt: string;
   }>;
   billGroups: Array<{
@@ -163,6 +166,7 @@ const memoryTokens = new Map<string, AuthenticatedUser>();
 
 const uid = (p = 'id') => `${p}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36)}`;
 const todayISO = () => new Date().toISOString().slice(0, 10);
+const currentMonthISO = () => todayISO().slice(0, 7);
 
 async function ensureTables(db: D1Database) {
   await db
@@ -258,7 +262,6 @@ async function resolveBearerUser(env: Env, request: Request): Promise<Authentica
 
   if (!rawToken) return null;
 
-  // 1. Check Personal Access Token in D1 / memory
   if (rawToken.startsWith('hwc_pat_')) {
     if (env.CASHFLOW_DB) {
       await ensureTables(env.CASHFLOW_DB);
@@ -275,7 +278,6 @@ async function resolveBearerUser(env: Env, request: Request): Promise<Authentica
     return null;
   }
 
-  // 2. Check if caller passed a Google ID Token JWT directly
   if (rawToken.split('.').length === 3) {
     return await verifyGoogleIdToken(rawToken);
   }
@@ -314,12 +316,92 @@ function computeBalance(acc: CashflowState['accounts'][number], txs: CashflowSta
     }, acc.initialBalance);
 }
 
+function computeHistoricalMonthlyIncrement(accountId: string, txs: CashflowState['transactions']): number {
+  const accountTxs = txs.filter(
+    (t) =>
+      t.accountId === accountId &&
+      t.parentId === null &&
+      !t.archived &&
+      (!t.checklistEnabled || t.status === 'done')
+  );
+  if (accountTxs.length === 0) return 1_000_000;
+  const byMonth = new Map<string, number>();
+  for (const tx of accountTxs) {
+    const prev = byMonth.get(tx.month) ?? 0;
+    byMonth.set(tx.month, prev + (tx.type === 'in' ? tx.amount : -tx.amount));
+  }
+  const positiveMonths = Array.from(byMonth.values()).filter((v) => v > 0);
+  if (positiveMonths.length === 0) return 1_000_000;
+  const avg = positiveMonths.reduce((a, b) => a + b, 0) / positiveMonths.length;
+  return Math.max(250_000, Math.round(avg / 100_000) * 100_000);
+}
+
+function computeGoalProgress(
+  goal: CashflowState['goals'][number],
+  account: CashflowState['accounts'][number],
+  txs: CashflowState['transactions']
+) {
+  const currentBalance = computeBalance(account, txs);
+  const monthlyIncrement =
+    goal.monthlyIncrementOverride && goal.monthlyIncrementOverride > 0
+      ? goal.monthlyIncrementOverride
+      : computeHistoricalMonthlyIncrement(account.id, txs);
+
+  const totalLevels = Math.max(1, Math.ceil(goal.targetAmount / monthlyIncrement));
+  const rawTargets = Array.from({ length: totalLevels }, (_, i) =>
+    Math.min((i + 1) * monthlyIncrement, goal.targetAmount)
+  );
+  let completedCount = 0;
+  for (const t of rawTargets) {
+    if (currentBalance >= t) completedCount++;
+    else break;
+  }
+  const isSteppedBack =
+    goal.highestReachedMilestone > 0 && currentBalance < goal.highestReachedMilestone;
+  const now = new Date();
+  let offset = 1;
+  const milestones = rawTargets.map((target, idx) => {
+    const level = idx + 1;
+    if (currentBalance >= target) {
+      return { level, targetAmount: target, monthLabel: 'Achieved', status: 'completed' };
+    }
+    const d = new Date(now.getFullYear(), now.getMonth() + offset++, 1);
+    const monthLabel = d.toLocaleDateString('id-ID', { month: 'short', year: 'numeric' });
+    const status = idx === completedCount ? (isSteppedBack ? 'stepback' : 'current') : 'locked';
+    return { level, targetAmount: target, monthLabel, status };
+  });
+  const progressPercent = Number(
+    Math.min(100, Math.max(0, (currentBalance / goal.targetAmount) * 100)).toFixed(1)
+  );
+  let rankTitle = 'INITIATE';
+  if (progressPercent >= 100) rankTitle = 'APEX // MASTERED';
+  else if (progressPercent >= 75) rankTitle = 'VANGUARD';
+  else if (progressPercent >= 50) rankTitle = 'ARCHITECT';
+  else if (progressPercent >= 25) rankTitle = 'BUILDER';
+
+  return {
+    ...goal,
+    accountName: account.name,
+    currentBalance,
+    monthlyIncrement,
+    progressPercent,
+    currentLevel: completedCount,
+    totalLevels,
+    rankTitle,
+    isSteppedBack,
+    nextMilestone: milestones.find((m) => m.status === 'current' || m.status === 'stepback') ?? null,
+    milestones,
+  };
+}
+
 const TOOLS = [
+  // 1. Auth
   {
     name: 'whoami',
-    description: 'Check authenticated Google user and accessible workspaces',
+    description: 'Check authenticated Google user, active workspace, and accessible workspaces',
     inputSchema: { type: 'object', properties: {} },
   },
+  // 2. Workspaces
   {
     name: 'list_workspaces',
     description: 'List workspaces the authenticated user belongs to',
@@ -335,8 +417,17 @@ const TOOLS = [
     },
   },
   {
+    name: 'update_workspace',
+    description: 'Rename an existing workspace',
+    inputSchema: {
+      type: 'object',
+      required: ['workspaceId', 'name'],
+      properties: { workspaceId: { type: 'string' }, name: { type: 'string' } },
+    },
+  },
+  {
     name: 'switch_workspace',
-    description: 'Switch active workspace for the authenticated user (must be a member)',
+    description: 'Switch active workspace and save as latest visited workspace',
     inputSchema: {
       type: 'object',
       required: ['workspaceId'],
@@ -344,13 +435,39 @@ const TOOLS = [
     },
   },
   {
+    name: 'invite_workspace_member',
+    description: 'Invite a member by Gmail to an authorized workspace (no RBAC)',
+    inputSchema: {
+      type: 'object',
+      required: ['name', 'email'],
+      properties: {
+        workspaceId: { type: 'string' },
+        name: { type: 'string' },
+        email: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'remove_workspace_member',
+    description: 'Remove a member from an authorized workspace',
+    inputSchema: {
+      type: 'object',
+      required: ['email'],
+      properties: { workspaceId: { type: 'string' }, email: { type: 'string' } },
+    },
+  },
+  // 3. Accounts, Admin Fee & Portfolio Pie Chart
+  {
     name: 'list_accounts',
-    description: 'List accounts with live balances in an authorized workspace',
-    inputSchema: { type: 'object', properties: { workspaceId: { type: 'string' } } },
+    description: 'List accounts with live balances (optionally include archived accounts)',
+    inputSchema: {
+      type: 'object',
+      properties: { workspaceId: { type: 'string' }, includeArchived: { type: 'boolean' } },
+    },
   },
   {
     name: 'create_account',
-    description: 'Add a new account with optional monthly admin fee in an authorized workspace',
+    description: 'Add a new account with optional monthly admin fee',
     inputSchema: {
       type: 'object',
       required: ['name'],
@@ -359,6 +476,7 @@ const TOOLS = [
         name: { type: 'string' },
         bank: { type: 'string' },
         initialBalance: { type: 'number' },
+        accentColor: { type: 'string' },
         adminFeeEnabled: { type: 'boolean' },
         adminFeeAmount: { type: 'number' },
         adminFeeDayOfMonth: { type: 'number' },
@@ -366,22 +484,67 @@ const TOOLS = [
     },
   },
   {
-    name: 'get_portfolio_summary',
-    description: 'Get total balance and percentage breakdown per account in an authorized workspace',
-    inputSchema: { type: 'object', properties: { workspaceId: { type: 'string' } } },
-  },
-  {
-    name: 'list_transactions',
-    description: 'List transactions at a folder level (parentId=null for root) in an authorized account',
+    name: 'update_account',
+    description: 'Update account details or monthly admin fee configuration',
     inputSchema: {
       type: 'object',
       required: ['accountId'],
-      properties: { accountId: { type: 'string' }, parentId: { type: ['string', 'null'] } },
+      properties: {
+        accountId: { type: 'string' },
+        name: { type: 'string' },
+        bank: { type: 'string' },
+        accentColor: { type: 'string' },
+        adminFeeEnabled: { type: 'boolean' },
+        adminFeeAmount: { type: 'number' },
+        adminFeeDayOfMonth: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'archive_account',
+    description: 'Archive or restore an account (archived=true to archive, false to restore)',
+    inputSchema: {
+      type: 'object',
+      required: ['accountId'],
+      properties: { accountId: { type: 'string' }, archived: { type: 'boolean' } },
+    },
+  },
+  {
+    name: 'delete_account',
+    description: 'Permanently delete an account along with all its transactions and goals',
+    inputSchema: {
+      type: 'object',
+      required: ['accountId'],
+      properties: { accountId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'sync_admin_fees',
+    description: 'Auto-generate monthly OUT admin fee transactions for accounts with adminFee enabled',
+    inputSchema: { type: 'object', properties: { workspaceId: { type: 'string' } } },
+  },
+  {
+    name: 'get_portfolio_summary',
+    description: 'Get total balance and proportional percentage breakdown per account (pie chart telemetry)',
+    inputSchema: { type: 'object', properties: { workspaceId: { type: 'string' } } },
+  },
+  // 4. Transactions, Move, Sub-Transactions, Checklist & Logs
+  {
+    name: 'list_transactions',
+    description: 'List transactions at a folder level (parentId=null for root, or transaction ID for nested)',
+    inputSchema: {
+      type: 'object',
+      required: ['accountId'],
+      properties: {
+        accountId: { type: 'string' },
+        parentId: { type: ['string', 'null'] },
+        includeArchived: { type: 'boolean' },
+      },
     },
   },
   {
     name: 'create_transaction',
-    description: 'Create IN/OUT transaction (supports nested parentId and optional checklist)',
+    description: 'Create IN/OUT transaction (supports unlimited nested parentId and optional checklist)',
     inputSchema: {
       type: 'object',
       required: ['accountId', 'title', 'type', 'amount'],
@@ -391,13 +554,33 @@ const TOOLS = [
         title: { type: 'string' },
         type: { type: 'string', enum: ['in', 'out'] },
         amount: { type: 'number' },
+        notes: { type: 'string' },
         checklistEnabled: { type: 'boolean' },
+        month: { type: 'string' },
+        date: { type: ['string', 'null'] },
+      },
+    },
+  },
+  {
+    name: 'update_transaction',
+    description: 'Update transaction title, amount, notes, checklistEnabled, month, or date (adds audit log)',
+    inputSchema: {
+      type: 'object',
+      required: ['transactionId'],
+      properties: {
+        transactionId: { type: 'string' },
+        title: { type: 'string' },
+        amount: { type: 'number' },
+        notes: { type: 'string' },
+        checklistEnabled: { type: 'boolean' },
+        month: { type: 'string' },
+        date: { type: ['string', 'null'] },
       },
     },
   },
   {
     name: 'move_funds',
-    description: 'Move funds between two authorized accounts (generates OUT on source, IN on target)',
+    description: 'Move funds between two accounts (auto-generates OUT on source and IN on target)',
     inputSchema: {
       type: 'object',
       required: ['fromAccountId', 'toAccountId', 'amount'],
@@ -406,12 +589,13 @@ const TOOLS = [
         toAccountId: { type: 'string' },
         amount: { type: 'number' },
         title: { type: 'string' },
+        date: { type: 'string' },
       },
     },
   },
   {
     name: 'toggle_transaction_checklist',
-    description: 'Toggle checklist transaction between draft and done (sets/clears date + audit log)',
+    description: 'Toggle checklist transaction between draft (no date) and done (sets today date) + audit log',
     inputSchema: {
       type: 'object',
       required: ['transactionId'],
@@ -419,14 +603,184 @@ const TOOLS = [
     },
   },
   {
+    name: 'archive_transaction',
+    description: 'Archive or restore a transaction (archived=true to archive, false to restore) + audit log',
+    inputSchema: {
+      type: 'object',
+      required: ['transactionId'],
+      properties: { transactionId: { type: 'string' }, archived: { type: 'boolean' } },
+    },
+  },
+  {
+    name: 'delete_transaction',
+    description: 'Permanently delete a transaction and all its nested sub-transactions',
+    inputSchema: {
+      type: 'object',
+      required: ['transactionId'],
+      properties: { transactionId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'get_transaction_logs',
+    description: 'Inspect the full activity audit log of a transaction',
+    inputSchema: {
+      type: 'object',
+      required: ['transactionId'],
+      properties: { transactionId: { type: 'string' } },
+    },
+  },
+  // 5. Goals & Dynamic Gamified Milestones
+  {
     name: 'list_goals',
-    description: 'List goals in an authorized workspace',
+    description: 'List goals with progress %, gamified level, rank, step-back status, and milestones',
+    inputSchema: {
+      type: 'object',
+      properties: { workspaceId: { type: 'string' }, includeArchived: { type: 'boolean' } },
+    },
+  },
+  {
+    name: 'create_goal',
+    description: 'Create a goal on an account with automatic dynamic milestones',
+    inputSchema: {
+      type: 'object',
+      required: ['accountId', 'title', 'targetAmount'],
+      properties: {
+        accountId: { type: 'string' },
+        title: { type: 'string' },
+        targetAmount: { type: 'number' },
+        monthlyIncrementOverride: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'update_goal',
+    description: 'Update goal title, targetAmount, or monthlyIncrementOverride',
+    inputSchema: {
+      type: 'object',
+      required: ['goalId'],
+      properties: {
+        goalId: { type: 'string' },
+        title: { type: 'string' },
+        targetAmount: { type: 'number' },
+        monthlyIncrementOverride: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'archive_goal',
+    description: 'Archive or restore a goal (archived=true to archive, false to restore)',
+    inputSchema: {
+      type: 'object',
+      required: ['goalId'],
+      properties: { goalId: { type: 'string' }, archived: { type: 'boolean' } },
+    },
+  },
+  {
+    name: 'delete_goal',
+    description: 'Permanently delete a goal',
+    inputSchema: {
+      type: 'object',
+      required: ['goalId'],
+      properties: { goalId: { type: 'string' } },
+    },
+  },
+  // 6. Templates
+  {
+    name: 'list_templates',
+    description: 'List transaction templates in the workspace',
     inputSchema: { type: 'object', properties: { workspaceId: { type: 'string' } } },
   },
   {
+    name: 'create_template',
+    description: 'Create a reusable transaction template (supports nested children items)',
+    inputSchema: {
+      type: 'object',
+      required: ['name', 'items'],
+      properties: {
+        workspaceId: { type: 'string' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        items: { type: 'array', items: { type: 'object' } },
+      },
+    },
+  },
+  {
+    name: 'update_template',
+    description: 'Update a transaction template name, description, or items',
+    inputSchema: {
+      type: 'object',
+      required: ['templateId'],
+      properties: {
+        templateId: { type: 'string' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        items: { type: 'array', items: { type: 'object' } },
+      },
+    },
+  },
+  {
+    name: 'delete_template',
+    description: 'Permanently delete a transaction template',
+    inputSchema: {
+      type: 'object',
+      required: ['templateId'],
+      properties: { templateId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'apply_template',
+    description: 'Apply a template to a target account and folder level (parentId=null for root)',
+    inputSchema: {
+      type: 'object',
+      required: ['templateId', 'accountId'],
+      properties: {
+        templateId: { type: 'string' },
+        accountId: { type: 'string' },
+        parentId: { type: ['string', 'null'] },
+        month: { type: 'string' },
+      },
+    },
+  },
+  // 7. Bills (Tagihan)
+  {
     name: 'list_bill_groups',
-    description: 'List bill groups (Tagihan) in an authorized workspace',
+    description: 'List bill groups (Tagihan) with items, amounts, and due days',
     inputSchema: { type: 'object', properties: { workspaceId: { type: 'string' } } },
+  },
+  {
+    name: 'create_bill_group',
+    description: 'Create a new bill group (Judul Tagihan) with its list of bill items',
+    inputSchema: {
+      type: 'object',
+      required: ['title', 'items'],
+      properties: {
+        workspaceId: { type: 'string' },
+        title: { type: 'string' },
+        items: { type: 'array', items: { type: 'object' } },
+      },
+    },
+  },
+  {
+    name: 'update_bill_group',
+    description: 'Update a bill group title or its list of bill items',
+    inputSchema: {
+      type: 'object',
+      required: ['billGroupId'],
+      properties: {
+        billGroupId: { type: 'string' },
+        title: { type: 'string' },
+        items: { type: 'array', items: { type: 'object' } },
+      },
+    },
+  },
+  {
+    name: 'delete_bill_group',
+    description: 'Permanently delete a bill group',
+    inputSchema: {
+      type: 'object',
+      required: ['billGroupId'],
+      properties: { billGroupId: { type: 'string' } },
+    },
   },
   {
     name: 'pay_bills',
@@ -438,10 +792,27 @@ const TOOLS = [
         accountId: { type: 'string' },
         billGroupId: { type: 'string' },
         billItemIds: { type: 'array', items: { type: 'string' } },
+        parentId: { type: ['string', 'null'] },
+        checklistEnabled: { type: 'boolean' },
+        month: { type: 'string' },
+        date: { type: ['string', 'null'] },
       },
     },
   },
 ];
+
+function normalizeTemplateItems(rawItems: Array<Record<string, unknown>>): TemplateItem[] {
+  return rawItems.map((it) => ({
+    id: String(it.id || uid('ti')),
+    title: String(it.title || 'Untitled'),
+    type: it.type === 'in' ? 'in' : 'out',
+    amount: Number(it.amount || 0),
+    checklistEnabled: Boolean(it.checklistEnabled),
+    children: Array.isArray(it.children)
+      ? normalizeTemplateItems(it.children as Array<Record<string, unknown>>)
+      : undefined,
+  }));
+}
 
 async function executeTool(
   env: Env,
@@ -455,6 +826,7 @@ async function executeTool(
   const userWorkspaces = db.workspaces.filter((w) => isWorkspaceMember(w, user.email));
   const authorizedWsIds = new Set(userWorkspaces.map((w) => w.id));
 
+  // Auth & Workspace management
   if (name === 'whoami') {
     const activeWs = getAuthorizedWorkspace(db, user);
     return {
@@ -466,10 +838,7 @@ async function executeTool(
 
   if (name === 'list_workspaces') {
     const activeWs = getAuthorizedWorkspace(db, user);
-    return {
-      activeWorkspaceId: activeWs?.id ?? null,
-      workspaces: userWorkspaces,
-    };
+    return { activeWorkspaceId: activeWs?.id ?? null, workspaces: userWorkspaces };
   }
 
   if (name === 'create_workspace') {
@@ -487,12 +856,40 @@ async function executeTool(
     return { created: ws };
   }
 
+  if (name === 'update_workspace') {
+    const ws = getAuthorizedWorkspace(db, user, String(args.workspaceId));
+    if (!ws) return { error: 'Forbidden: workspace not found or access denied' };
+    ws.name = String(args.name);
+    await saveState(env, db);
+    return { updated: ws };
+  }
+
   if (name === 'switch_workspace') {
     const ws = getAuthorizedWorkspace(db, user, String(args.workspaceId));
     if (!ws) return { error: 'Forbidden: workspace not found or you are not a member' };
     db.latestWorkspaceByEmail[user.email.toLowerCase()] = ws.id;
     await saveState(env, db);
     return { activeWorkspace: ws };
+  }
+
+  if (name === 'invite_workspace_member') {
+    const ws = getAuthorizedWorkspace(db, user, args.workspaceId as string | undefined);
+    if (!ws) return { error: 'Forbidden: workspace not found or access denied' };
+    const cleanEmail = String(args.email).trim().toLowerCase();
+    if (!ws.members.some((m) => m.email.toLowerCase() === cleanEmail)) {
+      ws.members.push({ email: cleanEmail, name: String(args.name).trim(), invitedAt: now });
+      await saveState(env, db);
+    }
+    return { workspaceId: ws.id, members: ws.members };
+  }
+
+  if (name === 'remove_workspace_member') {
+    const ws = getAuthorizedWorkspace(db, user, args.workspaceId as string | undefined);
+    if (!ws) return { error: 'Forbidden: workspace not found or access denied' };
+    const cleanEmail = String(args.email).trim().toLowerCase();
+    ws.members = ws.members.filter((m) => m.email.toLowerCase() !== cleanEmail);
+    await saveState(env, db);
+    return { workspaceId: ws.id, members: ws.members };
   }
 
   const ws = getAuthorizedWorkspace(db, user, args.workspaceId as string | undefined);
@@ -503,13 +900,16 @@ async function executeTool(
   }
 
   switch (name) {
-    case 'list_accounts':
+    // Accounts
+    case 'list_accounts': {
+      const includeArchived = Boolean(args.includeArchived);
       return {
         workspaceId: ws.id,
         accounts: db.accounts
-          .filter((a) => a.workspaceId === ws.id && !a.archived)
+          .filter((a) => a.workspaceId === ws.id && (includeArchived || !a.archived))
           .map((a) => ({ ...a, currentBalance: computeBalance(a, db.transactions) })),
       };
+    }
     case 'create_account': {
       const acc = {
         id: uid('acc'),
@@ -517,11 +917,11 @@ async function executeTool(
         name: String(args.name),
         bank: String(args.bank || 'Bank'),
         initialBalance: Number(args.initialBalance || 0),
-        accentColor: '#0A0A0A',
+        accentColor: String(args.accentColor || '#0A0A0A'),
         adminFee: {
           enabled: Boolean(args.adminFeeEnabled),
           amount: Number(args.adminFeeAmount || 0),
-          dayOfMonth: Number(args.adminFeeDayOfMonth || 25),
+          dayOfMonth: Math.min(28, Math.max(1, Number(args.adminFeeDayOfMonth || 25))),
         },
         archived: false,
         createdAt: now,
@@ -530,26 +930,126 @@ async function executeTool(
       await saveState(env, db);
       return { created: acc };
     }
+    case 'update_account': {
+      const acc = db.accounts.find((a) => a.id === args.accountId);
+      if (!acc || !authorizedWsIds.has(acc.workspaceId)) {
+        return { error: 'Forbidden: account not found or access denied' };
+      }
+      if (args.name !== undefined) acc.name = String(args.name);
+      if (args.bank !== undefined) acc.bank = String(args.bank);
+      if (args.accentColor !== undefined) acc.accentColor = String(args.accentColor);
+      if (args.adminFeeEnabled !== undefined) acc.adminFee.enabled = Boolean(args.adminFeeEnabled);
+      if (args.adminFeeAmount !== undefined) acc.adminFee.amount = Number(args.adminFeeAmount);
+      if (args.adminFeeDayOfMonth !== undefined) {
+        acc.adminFee.dayOfMonth = Math.min(28, Math.max(1, Number(args.adminFeeDayOfMonth)));
+      }
+      await saveState(env, db);
+      return { updated: acc };
+    }
+    case 'archive_account': {
+      const acc = db.accounts.find((a) => a.id === args.accountId);
+      if (!acc || !authorizedWsIds.has(acc.workspaceId)) {
+        return { error: 'Forbidden: account not found or access denied' };
+      }
+      acc.archived = args.archived !== undefined ? Boolean(args.archived) : true;
+      await saveState(env, db);
+      return { account: acc };
+    }
+    case 'delete_account': {
+      const acc = db.accounts.find((a) => a.id === args.accountId);
+      if (!acc || !authorizedWsIds.has(acc.workspaceId)) {
+        return { error: 'Forbidden: account not found or access denied' };
+      }
+      db.accounts = db.accounts.filter((a) => a.id !== acc.id);
+      db.transactions = db.transactions.filter((t) => t.accountId !== acc.id);
+      db.goals = db.goals.filter((g) => g.accountId !== acc.id);
+      await saveState(env, db);
+      return { deletedAccountId: acc.id };
+    }
+    case 'sync_admin_fees': {
+      const curMonth = currentMonthISO();
+      const created: CashflowState['transactions'] = [];
+      for (const acc of db.accounts) {
+        if (
+          acc.workspaceId !== ws.id ||
+          acc.archived ||
+          !acc.adminFee.enabled ||
+          acc.adminFee.amount <= 0 ||
+          acc.adminFee.lastGeneratedMonth === curMonth
+        ) {
+          continue;
+        }
+        const dayStr = String(Math.min(28, acc.adminFee.dayOfMonth)).padStart(2, '0');
+        const tx = {
+          id: uid('tx'),
+          workspaceId: ws.id,
+          accountId: acc.id,
+          parentId: null,
+          title: `Biaya Admin Bulanan — ${acc.name}`,
+          type: 'out' as const,
+          amount: acc.adminFee.amount,
+          checklistEnabled: false,
+          status: 'done' as const,
+          month: curMonth,
+          date: `${curMonth}-${dayStr}`,
+          isAdminFee: true,
+          archived: false,
+          logs: [{ id: uid('log'), action: 'created (auto admin fee)', by, at: now }],
+          createdAt: now,
+        };
+        db.transactions.push(tx);
+        acc.adminFee.lastGeneratedMonth = curMonth;
+        created.push(tx);
+      }
+      await saveState(env, db);
+      return { generatedCount: created.length, transactions: created };
+    }
     case 'get_portfolio_summary': {
       const active = db.accounts.filter((a) => a.workspaceId === ws.id && !a.archived);
       const items = active.map((a) => ({
         accountId: a.id,
         name: a.name,
+        bank: a.bank,
         balance: computeBalance(a, db.transactions),
       }));
       const totalBalance = items.reduce((s, i) => s + i.balance, 0);
-      return { workspaceId: ws.id, totalBalance, breakdown: items };
+      const positiveTotal = items.filter((i) => i.balance > 0).reduce((s, i) => s + i.balance, 0);
+      return {
+        workspaceId: ws.id,
+        totalBalance,
+        breakdown: items.map((i) => ({
+          ...i,
+          percentage:
+            positiveTotal > 0 && i.balance > 0
+              ? Number(((i.balance / positiveTotal) * 100).toFixed(2))
+              : 0,
+        })),
+      };
     }
+
+    // Transactions
     case 'list_transactions': {
       const acc = db.accounts.find((a) => a.id === args.accountId);
       if (!acc || !authorizedWsIds.has(acc.workspaceId)) {
         return { error: 'Forbidden: account not found or access denied' };
       }
       const parentId = (args.parentId as string | null | undefined) ?? null;
+      const includeArchived = Boolean(args.includeArchived);
       return {
-        transactions: db.transactions.filter(
-          (t) => t.accountId === acc.id && t.parentId === parentId && !t.archived
-        ),
+        accountId: acc.id,
+        parentId,
+        transactions: db.transactions
+          .filter(
+            (t) =>
+              t.accountId === acc.id &&
+              t.parentId === parentId &&
+              (includeArchived || !t.archived)
+          )
+          .map((t) => ({
+            ...t,
+            subTransactionCount: db.transactions.filter((c) => c.parentId === t.id && !c.archived)
+              .length,
+          })),
       };
     }
     case 'create_transaction': {
@@ -558,6 +1058,7 @@ async function executeTool(
         return { error: 'Forbidden: account not found or access denied' };
       }
       const checklistEnabled = Boolean(args.checklistEnabled);
+      const txDate = (args.date as string | undefined) || todayISO();
       const tx = {
         id: uid('tx'),
         workspaceId: acc.workspaceId,
@@ -566,10 +1067,11 @@ async function executeTool(
         title: String(args.title),
         type: (args.type as 'in' | 'out') || 'out',
         amount: Number(args.amount),
+        notes: args.notes ? String(args.notes) : undefined,
         checklistEnabled,
         status: (checklistEnabled ? 'draft' : 'done') as 'draft' | 'done',
-        month: todayISO().slice(0, 7),
-        date: checklistEnabled ? null : todayISO(),
+        month: (args.month as string | undefined) || txDate.slice(0, 7),
+        date: checklistEnabled ? null : txDate,
         archived: false,
         logs: [{ id: uid('log'), action: 'created', by, at: now }],
         createdAt: now,
@@ -577,6 +1079,27 @@ async function executeTool(
       db.transactions.push(tx);
       await saveState(env, db);
       return { created: tx };
+    }
+    case 'update_transaction': {
+      const tx = db.transactions.find((t) => t.id === args.transactionId);
+      if (!tx || !authorizedWsIds.has(tx.workspaceId)) {
+        return { error: 'Forbidden: transaction not found or access denied' };
+      }
+      if (args.title !== undefined) tx.title = String(args.title);
+      if (args.amount !== undefined) tx.amount = Number(args.amount);
+      if (args.notes !== undefined) tx.notes = String(args.notes);
+      if (args.month !== undefined) tx.month = String(args.month);
+      if (args.date !== undefined) tx.date = args.date as string | null;
+      if (args.checklistEnabled !== undefined) {
+        tx.checklistEnabled = Boolean(args.checklistEnabled);
+        if (!tx.checklistEnabled) {
+          tx.status = 'done';
+          tx.date = tx.date || todayISO();
+        }
+      }
+      tx.logs.push({ id: uid('log'), action: 'updated', by, at: now });
+      await saveState(env, db);
+      return { updated: tx };
     }
     case 'move_funds': {
       const fromAcc = db.accounts.find((a) => a.id === args.fromAccountId);
@@ -592,7 +1115,7 @@ async function executeTool(
       const amt = Number(args.amount);
       const title = String(args.title || 'Transfer Antar Rekening');
       const pairId = uid('move');
-      const d = todayISO();
+      const d = (args.date as string | undefined) || todayISO();
       const outTx = {
         id: uid('tx'),
         workspaceId: fromAcc.workspaceId,
@@ -606,6 +1129,7 @@ async function executeTool(
         month: d.slice(0, 7),
         date: d,
         movePairId: pairId,
+        moveTargetAccountId: toAcc.id,
         archived: false,
         logs: [{ id: uid('log'), action: 'created (move out)', by, at: now }],
         createdAt: now,
@@ -623,6 +1147,7 @@ async function executeTool(
         month: d.slice(0, 7),
         date: d,
         movePairId: pairId,
+        moveTargetAccountId: fromAcc.id,
         archived: false,
         logs: [{ id: uid('log'), action: 'created (move in)', by, at: now }],
         createdAt: now,
@@ -648,10 +1173,249 @@ async function executeTool(
       await saveState(env, db);
       return { transaction: tx };
     }
-    case 'list_goals':
-      return { workspaceId: ws.id, goals: db.goals.filter((g) => g.workspaceId === ws.id && !g.archived) };
+    case 'archive_transaction': {
+      const tx = db.transactions.find((t) => t.id === args.transactionId);
+      if (!tx || !authorizedWsIds.has(tx.workspaceId)) {
+        return { error: 'Forbidden: transaction not found or access denied' };
+      }
+      const archived = args.archived !== undefined ? Boolean(args.archived) : true;
+      tx.archived = archived;
+      tx.logs.push({
+        id: uid('log'),
+        action: archived ? 'archived' : 'restored',
+        by,
+        at: now,
+      });
+      await saveState(env, db);
+      return { transaction: tx };
+    }
+    case 'delete_transaction': {
+      const tx = db.transactions.find((t) => t.id === args.transactionId);
+      if (!tx || !authorizedWsIds.has(tx.workspaceId)) {
+        return { error: 'Forbidden: transaction not found or access denied' };
+      }
+      const toDelete = new Set<string>([tx.id]);
+      let added = true;
+      while (added) {
+        added = false;
+        for (const t of db.transactions) {
+          if (t.parentId && toDelete.has(t.parentId) && !toDelete.has(t.id)) {
+            toDelete.add(t.id);
+            added = true;
+          }
+        }
+      }
+      db.transactions = db.transactions.filter((t) => !toDelete.has(t.id));
+      await saveState(env, db);
+      return { deletedIds: Array.from(toDelete) };
+    }
+    case 'get_transaction_logs': {
+      const tx = db.transactions.find((t) => t.id === args.transactionId);
+      if (!tx || !authorizedWsIds.has(tx.workspaceId)) {
+        return { error: 'Forbidden: transaction not found or access denied' };
+      }
+      return { transactionId: tx.id, title: tx.title, logs: tx.logs };
+    }
+
+    // Goals
+    case 'list_goals': {
+      const includeArchived = Boolean(args.includeArchived);
+      return {
+        workspaceId: ws.id,
+        goals: db.goals
+          .filter((g) => g.workspaceId === ws.id && (includeArchived || !g.archived))
+          .map((g) => {
+            const acc = db.accounts.find((a) => a.id === g.accountId);
+            return acc ? computeGoalProgress(g, acc, db.transactions) : g;
+          }),
+      };
+    }
+    case 'create_goal': {
+      const acc = db.accounts.find((a) => a.id === args.accountId);
+      if (!acc || !authorizedWsIds.has(acc.workspaceId)) {
+        return { error: 'Forbidden: account not found or access denied' };
+      }
+      const bal = computeBalance(acc, db.transactions);
+      const goal = {
+        id: uid('goal'),
+        workspaceId: acc.workspaceId,
+        accountId: acc.id,
+        title: String(args.title),
+        targetAmount: Number(args.targetAmount),
+        monthlyIncrementOverride: args.monthlyIncrementOverride
+          ? Number(args.monthlyIncrementOverride)
+          : undefined,
+        highestReachedMilestone: bal,
+        archived: false,
+        createdAt: now,
+      };
+      db.goals.push(goal);
+      await saveState(env, db);
+      return { created: computeGoalProgress(goal, acc, db.transactions) };
+    }
+    case 'update_goal': {
+      const goal = db.goals.find((g) => g.id === args.goalId);
+      if (!goal || !authorizedWsIds.has(goal.workspaceId)) {
+        return { error: 'Forbidden: goal not found or access denied' };
+      }
+      if (args.title !== undefined) goal.title = String(args.title);
+      if (args.targetAmount !== undefined) goal.targetAmount = Number(args.targetAmount);
+      if (args.monthlyIncrementOverride !== undefined) {
+        goal.monthlyIncrementOverride = Number(args.monthlyIncrementOverride) || undefined;
+      }
+      await saveState(env, db);
+      const acc = db.accounts.find((a) => a.id === goal.accountId);
+      return { updated: acc ? computeGoalProgress(goal, acc, db.transactions) : goal };
+    }
+    case 'archive_goal': {
+      const goal = db.goals.find((g) => g.id === args.goalId);
+      if (!goal || !authorizedWsIds.has(goal.workspaceId)) {
+        return { error: 'Forbidden: goal not found or access denied' };
+      }
+      goal.archived = args.archived !== undefined ? Boolean(args.archived) : true;
+      await saveState(env, db);
+      return { goal };
+    }
+    case 'delete_goal': {
+      const goal = db.goals.find((g) => g.id === args.goalId);
+      if (!goal || !authorizedWsIds.has(goal.workspaceId)) {
+        return { error: 'Forbidden: goal not found or access denied' };
+      }
+      db.goals = db.goals.filter((g) => g.id !== goal.id);
+      await saveState(env, db);
+      return { deletedGoalId: goal.id };
+    }
+
+    // Templates
+    case 'list_templates':
+      return { workspaceId: ws.id, templates: db.templates.filter((t) => t.workspaceId === ws.id) };
+    case 'create_template': {
+      const tpl = {
+        id: uid('tpl'),
+        workspaceId: ws.id,
+        name: String(args.name),
+        description: args.description ? String(args.description) : undefined,
+        items: normalizeTemplateItems((args.items as Array<Record<string, unknown>>) || []),
+        createdAt: now,
+      };
+      db.templates.push(tpl);
+      await saveState(env, db);
+      return { created: tpl };
+    }
+    case 'update_template': {
+      const tpl = db.templates.find((t) => t.id === args.templateId);
+      if (!tpl || !authorizedWsIds.has(tpl.workspaceId)) {
+        return { error: 'Forbidden: template not found or access denied' };
+      }
+      if (args.name !== undefined) tpl.name = String(args.name);
+      if (args.description !== undefined) tpl.description = String(args.description);
+      if (Array.isArray(args.items)) {
+        tpl.items = normalizeTemplateItems(args.items as Array<Record<string, unknown>>);
+      }
+      await saveState(env, db);
+      return { updated: tpl };
+    }
+    case 'delete_template': {
+      const tpl = db.templates.find((t) => t.id === args.templateId);
+      if (!tpl || !authorizedWsIds.has(tpl.workspaceId)) {
+        return { error: 'Forbidden: template not found or access denied' };
+      }
+      db.templates = db.templates.filter((t) => t.id !== tpl.id);
+      await saveState(env, db);
+      return { deletedTemplateId: tpl.id };
+    }
+    case 'apply_template': {
+      const tpl = db.templates.find((t) => t.id === args.templateId);
+      const acc = db.accounts.find((a) => a.id === args.accountId);
+      if (
+        !tpl ||
+        !acc ||
+        !authorizedWsIds.has(tpl.workspaceId) ||
+        !authorizedWsIds.has(acc.workspaceId)
+      ) {
+        return { error: 'Forbidden: template or account not found or access denied' };
+      }
+      const curMonth = (args.month as string | undefined) || currentMonthISO();
+      const today = todayISO();
+      const generated: CashflowState['transactions'] = [];
+
+      const walk = (list: TemplateItem[], pId: string | null) => {
+        for (const item of list) {
+          const newId = uid('tx');
+          const tx = {
+            id: newId,
+            workspaceId: acc.workspaceId,
+            accountId: acc.id,
+            parentId: pId,
+            title: item.title,
+            type: item.type,
+            amount: item.amount,
+            checklistEnabled: item.checklistEnabled,
+            status: (item.checklistEnabled ? 'draft' : 'done') as 'draft' | 'done',
+            month: curMonth,
+            date: item.checklistEnabled ? null : today,
+            archived: false,
+            logs: [{ id: uid('log'), action: 'created (from template)', by, at: now }],
+            createdAt: now,
+          };
+          db.transactions.push(tx);
+          generated.push(tx);
+          if (item.children?.length) walk(item.children, newId);
+        }
+      };
+
+      walk(tpl.items, (args.parentId as string | null | undefined) ?? null);
+      await saveState(env, db);
+      return { appliedCount: generated.length, transactions: generated };
+    }
+
+    // Bills (Tagihan)
     case 'list_bill_groups':
       return { workspaceId: ws.id, billGroups: db.billGroups.filter((b) => b.workspaceId === ws.id) };
+    case 'create_bill_group': {
+      const rawItems = (args.items as Array<Record<string, unknown>>) || [];
+      const group = {
+        id: uid('bill'),
+        workspaceId: ws.id,
+        title: String(args.title),
+        items: rawItems.map((it) => ({
+          id: uid('bi'),
+          title: String(it.title || 'Tagihan'),
+          amount: Number(it.amount || 0),
+          dueDay: Math.min(31, Math.max(1, Number(it.dueDay || 1))),
+        })),
+        createdAt: now,
+      };
+      db.billGroups.push(group);
+      await saveState(env, db);
+      return { created: group };
+    }
+    case 'update_bill_group': {
+      const group = db.billGroups.find((g) => g.id === args.billGroupId);
+      if (!group || !authorizedWsIds.has(group.workspaceId)) {
+        return { error: 'Forbidden: bill group not found or access denied' };
+      }
+      if (args.title !== undefined) group.title = String(args.title);
+      if (Array.isArray(args.items)) {
+        group.items = (args.items as Array<Record<string, unknown>>).map((it) => ({
+          id: String(it.id || uid('bi')),
+          title: String(it.title || 'Tagihan'),
+          amount: Number(it.amount || 0),
+          dueDay: Math.min(31, Math.max(1, Number(it.dueDay || 1))),
+        }));
+      }
+      await saveState(env, db);
+      return { updated: group };
+    }
+    case 'delete_bill_group': {
+      const group = db.billGroups.find((g) => g.id === args.billGroupId);
+      if (!group || !authorizedWsIds.has(group.workspaceId)) {
+        return { error: 'Forbidden: bill group not found or access denied' };
+      }
+      db.billGroups = db.billGroups.filter((g) => g.id !== group.id);
+      await saveState(env, db);
+      return { deletedBillGroupId: group.id };
+    }
     case 'pay_bills': {
       const acc = db.accounts.find((a) => a.id === args.accountId);
       const group = db.billGroups.find((g) => g.id === args.billGroupId);
@@ -665,19 +1429,21 @@ async function executeTool(
       }
       const ids = (args.billItemIds as string[]) || [];
       const selected = group.items.filter((i) => ids.includes(i.id));
-      const d = todayISO();
+      const checklistEnabled = Boolean(args.checklistEnabled);
+      const d = (args.date as string | undefined) || todayISO();
+      const month = (args.month as string | undefined) || d.slice(0, 7);
       const created = selected.map((item) => ({
         id: uid('tx'),
         workspaceId: acc.workspaceId,
         accountId: acc.id,
-        parentId: null,
+        parentId: (args.parentId as string | null | undefined) ?? null,
         title: item.title,
         type: 'out' as const,
         amount: item.amount,
-        checklistEnabled: false,
-        status: 'done' as const,
-        month: d.slice(0, 7),
-        date: d,
+        checklistEnabled,
+        status: (checklistEnabled ? 'draft' : 'done') as 'draft' | 'done',
+        month,
+        date: checklistEnabled ? null : d,
         billGroupId: group.id,
         billItemId: item.id,
         archived: false,
@@ -808,6 +1574,7 @@ export default {
           status: 'ok',
           service: 'workspace-cashflow-worker',
           authMode: 'oauth2-and-user-scoped-bearer',
+          toolsCount: TOOLS.length,
           d1Bound: Boolean(env.CASHFLOW_DB),
         },
         { headers: CORS }
@@ -942,7 +1709,6 @@ export default {
       );
     }
 
-    // Issue a per-user Personal Access Token from a verified Google ID Token
     if (url.pathname === '/api/auth/token' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as { idToken?: string };
       if (!body.idToken) {
@@ -956,7 +1722,6 @@ export default {
       return Response.json({ token, user }, { headers: CORS });
     }
 
-    // Shared State REST API (authenticated, scoped by user)
     if (url.pathname === '/api/state') {
       const user = await resolveBearerUser(env, request);
       if (!user) {
@@ -981,7 +1746,6 @@ export default {
       }
     }
 
-    // Streamable HTTP MCP Endpoint (JSON-RPC 2.0) — strictly user-scoped
     if (url.pathname === '/mcp' && request.method === 'POST') {
       const user = await resolveBearerUser(env, request);
       if (!user) {
@@ -992,7 +1756,7 @@ export default {
             error: {
               code: -32001,
               message:
-                'Unauthorized. Provide Authorization: Bearer <personal-mcp-token> (generate via Google SSO on the web app).',
+                'Unauthorized. Provide Authorization: Bearer <personal-mcp-token> or authenticate via OAuth 2.0.',
             },
           },
           {
@@ -1020,7 +1784,7 @@ export default {
             result: {
               protocolVersion: '2025-03-26',
               capabilities: { tools: {} },
-              serverInfo: { name: 'workspace-cashflow-mcp', version: '2.0.0' },
+              serverInfo: { name: 'workspace-cashflow-mcp', version: '2.1.0' },
             },
           },
           { headers: CORS }
