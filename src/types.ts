@@ -19,6 +19,7 @@ export interface Workspace {
   name: string;
   code: string;
   themeId?: string;
+  goalQuote?: string;
   members: WorkspaceMember[];
   createdAt: string;
 }

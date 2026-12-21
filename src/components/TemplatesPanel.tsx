@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Play, Trash2, FolderTree, X, Pencil } from 'lucide-react';
+import { Plus, Play, Trash2, FolderTree, X, Pencil, AlertCircle } from 'lucide-react';
 import { Account, Category, TemplateItem, Transaction, TransactionTemplate, TransactionType } from '../types';
 import { formatIDR, uid } from '../utils/format';
 import { SearchableCategorySelect } from './SearchableCategorySelect';
@@ -127,12 +127,31 @@ export const TemplatesPanel: React.FC<Props> = ({
   const [targetAccountId, setTargetAccountId] = useState('');
   const [targetParentId, setTargetParentId] = useState<string>('');
   const [applyDrafts, setApplyDrafts] = useState<DraftItem[]>([]);
+  const [selectedDraftIds, setSelectedDraftIds] = useState<Record<string, boolean>>({});
+
+  const computeSelectedDraftSummary = (items: DraftItem[]) => {
+    let count = 0;
+    let net = 0;
+    const walk = (list: DraftItem[]) => {
+      for (const it of list) {
+        if (selectedDraftIds[it.id]) {
+          count += 1;
+          const amt = Number(it.amount || 0);
+          net += it.type === 'in' ? amt : -amt;
+        }
+        if (it.children.length > 0) walk(it.children);
+      }
+    };
+    walk(items);
+    return { count, net };
+  };
 
   const openCreate = () => {
     setEditingTpl(null);
     setTplName('');
     setTplDesc('');
     setDraftItems([emptyDraft()]);
+    setSelectedDraftIds({});
     setCreateOpen(true);
   };
 
@@ -141,6 +160,7 @@ export const TemplatesPanel: React.FC<Props> = ({
     setTplName(tpl.name);
     setTplDesc(tpl.description ?? '');
     setDraftItems(tpl.items.length > 0 ? fromTemplateItems(tpl.items) : [emptyDraft()]);
+    setSelectedDraftIds({});
     setCreateOpen(true);
   };
 
@@ -149,6 +169,7 @@ export const TemplatesPanel: React.FC<Props> = ({
     setTargetAccountId(activeAccounts[0]?.id ?? '');
     setTargetParentId('');
     setApplyDrafts(fromTemplateItems(tpl.items));
+    setSelectedDraftIds({});
   };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
@@ -203,13 +224,44 @@ export const TemplatesPanel: React.FC<Props> = ({
     depth = 0,
     allowAddSub = true
   ): React.ReactNode =>
-    items.map((it) => (
+    items.map((it) => {
+      const parentAmt = Number(it.amount || 0);
+      const subTotal = it.children.reduce((s, c) => {
+        const cAmt = Number(c.amount || 0);
+        return s + (c.type === it.type ? cAmt : -cAmt);
+      }, 0);
+      const hasMismatch = it.children.length > 0 && subTotal !== parentAmt;
+      const diff = subTotal - parentAmt;
+
+      return (
       <div
         key={it.id}
         className={`p-3 border border-[#E5E5E5] space-y-2 ${
           depth > 0 ? 'ml-4 border-l-2 border-l-[#0A0A0A] bg-white' : 'bg-[#FAFAFA]'
         }`}
       >
+        <div className="flex items-center justify-between gap-2">
+          <label className="inline-flex items-center gap-1.5 text-[11px] font-mono-tech text-[#737373] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(selectedDraftIds[it.id])}
+              onChange={(e) =>
+                setSelectedDraftIds((p) => ({ ...p, [it.id]: e.target.checked }))
+              }
+              className="accent-[#0A0A0A]"
+            />
+            <span>Pilih untuk hitung</span>
+          </label>
+          {hasMismatch && (
+            <span
+              title={`Total sub-item (${formatIDR(subTotal)}) ${diff > 0 ? 'lebih' : 'kurang'} dari parent (${formatIDR(parentAmt)})`}
+              className="inline-flex items-center gap-1 text-[10px] font-mono-tech text-amber-700 bg-amber-50 border border-amber-300 px-1.5 py-0.5"
+            >
+              <AlertCircle className="w-3 h-3" />
+              <span>! Sub {diff > 0 ? `+${formatIDR(diff)}` : `-${formatIDR(Math.abs(diff))}`}</span>
+            </span>
+          )}
+        </div>
         <div className="grid grid-cols-12 gap-2">
           <select
             value={it.type}
@@ -293,7 +345,8 @@ export const TemplatesPanel: React.FC<Props> = ({
           </div>
         )}
       </div>
-    ));
+    );
+    });
 
   return (
     <section className="space-y-5">
@@ -421,6 +474,26 @@ export const TemplatesPanel: React.FC<Props> = ({
                   </button>
                 </div>
 
+                {(() => {
+                  const sel = computeSelectedDraftSummary(draftItems);
+                  if (sel.count === 0) return null;
+                  return (
+                    <div className="bg-[#0A0A0A] text-white px-3 py-2 flex items-center justify-between text-xs font-mono-tech">
+                      <span>
+                        Selected ({sel.count}): {sel.net >= 0 ? '+' : '-'}
+                        {formatIDR(Math.abs(sel.net))}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDraftIds({})}
+                        className="underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  );
+                })()}
+
                 {renderDraftEditor(draftItems, setDraftItems, 0, true)}
               </div>
 
@@ -492,6 +565,26 @@ export const TemplatesPanel: React.FC<Props> = ({
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373]">
                   3. Sesuaikan Item & Sub-Transaksi Sebelum Apply
                 </label>
+                {(() => {
+                  const sel = computeSelectedDraftSummary(applyDrafts);
+                  if (sel.count === 0) return null;
+                  return (
+                    <div className="bg-[#0A0A0A] text-white px-3 py-2 flex items-center justify-between text-xs font-mono-tech">
+                      <span>
+                        Selected ({sel.count}): {sel.net >= 0 ? '+' : '-'}
+                        {formatIDR(Math.abs(sel.net))}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDraftIds({})}
+                        className="underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  );
+                })()}
+
                 {renderDraftEditor(applyDrafts, setApplyDrafts, 0, true)}
               </div>
 

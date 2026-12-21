@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { Plus, Pencil, Trash2, Tag, X, Search } from 'lucide-react';
-import { Category, TransactionType } from '../types';
+import { Category, Transaction, TransactionType } from '../types';
+import { CategoryDistributionChart } from './CategoryDistributionChart';
 
 interface Props {
   categories: Category[];
+  transactions: Transaction[];
   onAddCategory: (name: string, type: TransactionType, color: string) => void;
   onUpdateCategory: (id: string, name: string, type: TransactionType, color: string) => void;
   onDeleteCategory: (id: string) => void;
@@ -13,6 +15,7 @@ const COLORS = ['#0A0A0A', '#10B981', '#2563EB', '#6366F1', '#D97706', '#E11D48'
 
 export const CategoriesPanel: React.FC<Props> = ({
   categories,
+  transactions,
   onAddCategory,
   onUpdateCategory,
   onDeleteCategory,
@@ -146,6 +149,8 @@ export const CategoriesPanel: React.FC<Props> = ({
         {renderGroup('Kategori Cashflow IN', inCats)}
         {renderGroup('Kategori Cashflow OUT', outCats)}
       </div>
+
+      <CategoryDistributionChart transactions={transactions} categories={categories} />
 
       {modalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">

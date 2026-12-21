@@ -24,7 +24,7 @@ import {
 import { GmailLoginScreen } from './components/GmailLoginScreen';
 import { WorkspaceModal } from './components/WorkspaceModal';
 import { FuturisticPieChart } from './components/FuturisticPieChart';
-import { CategoryDistributionChart } from './components/CategoryDistributionChart';
+import { OverviewGoalsCard } from './components/OverviewGoalsCard';
 import { AccountsPanel } from './components/AccountsPanel';
 import { GoalsPanel } from './components/GoalsPanel';
 import { TransactionsPanel } from './components/TransactionsPanel';
@@ -977,7 +977,23 @@ export function App() {
                 setActiveTab('cashflow');
               }}
             />
-            <CategoryDistributionChart transactions={wsTransactions} categories={wsCategories} />
+            <OverviewGoalsCard
+              goals={wsGoals}
+              accounts={wsAccounts}
+              transactions={wsTransactions}
+              quote={activeWorkspace?.goalQuote ?? ''}
+              onUpdateQuote={(nextQuote) => {
+                if (!activeWorkspaceId) return;
+                setState((p) => ({
+                  ...p,
+                  workspaces: p.workspaces.map((w) =>
+                    w.id === activeWorkspaceId ? { ...w, goalQuote: nextQuote } : w
+                  ),
+                }));
+                notify('Quote goals diperbarui');
+              }}
+              onOpenGoalsTab={() => setActiveTab('goals')}
+            />
             <AccountsPanel
               accounts={wsAccounts}
               transactions={wsTransactions}
@@ -1089,6 +1105,7 @@ export function App() {
         {activeTab === 'categories' && (
           <CategoriesPanel
             categories={wsCategories}
+            transactions={wsTransactions}
             onAddCategory={(name, type, color) => handleAddCategory(name, type, color)}
             onUpdateCategory={(id, name, type, color) => {
               setState((p) => ({

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Trash2, Receipt, Calendar, X, CheckCircle2, Circle } from 'lucide-react';
 import { BillGroup, BillItem } from '../types';
-import { currentMonthISO, formatIDR, todayISO, uid } from '../utils/format';
+import { currentMonthISO, formatIDR, formatMonthLabel, todayISO, uid } from '../utils/format';
 
 interface Props {
   billGroups: BillGroup[];
@@ -67,26 +67,49 @@ export const BillsPanel: React.FC<Props> = ({
     setModalOpen(false);
   };
 
-  // Compute filtered groups and overall summary (backward compatible with missing status/month)
-  const { filteredGroups, summary } = useMemo(() => {
+  // Compute filtered groups, overall summary, and monthly breakdown
+  const { filteredGroups, summary, monthlyBreakdown } = useMemo(() => {
     let totalAmount = 0;
     let paidAmount = 0;
     let unpaidAmount = 0;
+    const monthMap = new Map<
+      string,
+      { key: string; label: string; total: number; unpaid: number; paid: number; count: number }
+    >();
 
     const mapped = billGroups.map((group) => {
-      const visibleItems = group.items
-        .map((it) => ({
-          ...it,
-          status: (it.status === 'paid' ? 'paid' : 'unpaid') as 'paid' | 'unpaid',
-          month: it.month ?? null,
-          paidAt: it.paidAt ?? null,
-          notes: it.notes ?? null,
-        }))
-        .filter((it) => {
-          if (filterMonth && it.month !== filterMonth) return false;
-          if (filterStatus !== 'all' && it.status !== filterStatus) return false;
-          return true;
-        });
+      const normalized = group.items.map((it) => ({
+        ...it,
+        status: (it.status === 'paid' ? 'paid' : 'unpaid') as 'paid' | 'unpaid',
+        month: it.month ?? null,
+        paidAt: it.paidAt ?? null,
+        notes: it.notes ?? null,
+      }));
+
+      for (const it of normalized) {
+        if (filterStatus !== 'all' && it.status !== filterStatus) continue;
+        const mKey = it.month || '__none__';
+        const mLabel = it.month ? formatMonthLabel(it.month) : 'Tanpa Bulan';
+        const cur = monthMap.get(mKey) ?? {
+          key: mKey,
+          label: mLabel,
+          total: 0,
+          unpaid: 0,
+          paid: 0,
+          count: 0,
+        };
+        cur.total += it.amount;
+        if (it.status === 'paid') cur.paid += it.amount;
+        else cur.unpaid += it.amount;
+        cur.count += 1;
+        monthMap.set(mKey, cur);
+      }
+
+      const visibleItems = normalized.filter((it) => {
+        if (filterMonth && it.month !== filterMonth) return false;
+        if (filterStatus !== 'all' && it.status !== filterStatus) return false;
+        return true;
+      });
 
       const gTotal = visibleItems.reduce((s, i) => s + i.amount, 0);
       const gPaid = visibleItems
@@ -101,9 +124,16 @@ export const BillsPanel: React.FC<Props> = ({
       return { ...group, visibleItems, gTotal, gPaid, gUnpaid };
     });
 
+    const monthlyBreakdown = Array.from(monthMap.values()).sort((a, b) => {
+      if (a.key === '__none__') return 1;
+      if (b.key === '__none__') return -1;
+      return a.key.localeCompare(b.key);
+    });
+
     return {
       filteredGroups: mapped,
       summary: { totalAmount, paidAmount, unpaidAmount },
+      monthlyBreakdown,
     };
   }, [billGroups, filterMonth, filterStatus]);
 
@@ -147,6 +177,65 @@ export const BillsPanel: React.FC<Props> = ({
           </div>
         </div>
       </div>
+
+      {/* Total Tagihan per Bulan */}
+      {monthlyBreakdown.length > 0 && (
+        <div className="bg-white border border-[#E5E5E5] p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="font-mono-tech text-[10px] uppercase text-[#737373]">
+              TOTAL TAGIHAN PER BULAN (KLIK UNTUK FILTER)
+            </span>
+            {filterMonth && (
+              <button
+                type="button"
+                onClick={() => setFilterMonth('')}
+                className="font-mono-tech text-[10px] uppercase underline cursor-pointer"
+              >
+                Tampilkan Semua Bulan
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+            {monthlyBreakdown.map((m) => {
+              const isSelected = m.key !== '__none__' && filterMonth === m.key;
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => {
+                    if (m.key === '__none__') return;
+                    setFilterMonth((cur) => (cur === m.key ? '' : m.key));
+                  }}
+                  className={`p-3 border text-left transition-colors ${
+                    m.key === '__none__' ? 'cursor-default' : 'cursor-pointer'
+                  } ${
+                    isSelected
+                      ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
+                      : 'border-[#E5E5E5] bg-[#FAFAFA] hover:border-[#0A0A0A]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 font-mono-tech text-[10px] uppercase opacity-75">
+                    <span>{m.label}</span>
+                    <span>{m.count} item</span>
+                  </div>
+                  <div className="font-mono-tech text-sm font-semibold mt-1">
+                    {formatIDR(m.total)}
+                  </div>
+                  {m.unpaid > 0 && (
+                    <div
+                      className={`font-mono-tech text-[10px] mt-0.5 ${
+                        isSelected ? 'text-amber-300' : 'text-amber-700'
+                      }`}
+                    >
+                      Unpaid: {formatIDR(m.unpaid)}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Filters (Month & Status) */}
       <div className="bg-white border border-[#E5E5E5] p-3 flex flex-wrap items-center gap-2">
@@ -257,11 +346,9 @@ export const BillsPanel: React.FC<Props> = ({
                               >
                                 {isPaid ? 'PAID' : 'UNPAID'}
                               </span>
-                              {item.month && (
-                                <span className="font-mono-tech text-[10px] px-1.5 py-0.5 border border-[#E5E5E5] bg-[#FAFAFA] text-[#737373]">
-                                  {item.month}
-                                </span>
-                              )}
+                              <span className="font-mono-tech text-[10px] px-1.5 py-0.5 border border-[#E5E5E5] bg-[#FAFAFA] text-[#525252]">
+                                {item.month ? formatMonthLabel(item.month) : 'Tanpa Bulan'}
+                              </span>
                             </div>
 
                             <div className="font-mono-tech text-[10px] text-[#737373] flex flex-wrap items-center gap-2 mt-0.5">
