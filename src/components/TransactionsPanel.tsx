@@ -23,7 +23,9 @@ import {
   MessageSquare,
   Copy,
   Check,
+  Download,
 } from 'lucide-react';
+import { ExportCashflowModal } from './ExportCashflowModal';
 import { SearchableCategorySelect } from './SearchableCategorySelect';
 import { SearchableSelect } from './SearchableSelect';
 import { Account, BillGroup, BillItem, Category, Transaction, TransactionType } from '../types';
@@ -127,6 +129,7 @@ export const TransactionsPanel: React.FC<Props> = ({
   const [showWaMode, setShowWaMode] = useState(false);
   const [waCopied, setWaCopied] = useState(false);
   const [openMenuTxId, setOpenMenuTxId] = useState<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
   const [nestedRootId, setNestedRootId] = useState<string>('');
 
   // Pagination (25 records per page + Load More)
@@ -540,6 +543,14 @@ export const TransactionsPanel: React.FC<Props> = ({
           </button>
 
           <button
+            onClick={() => setExportOpen(true)}
+            className="px-3 py-2 text-xs font-mono-tech uppercase border border-[#E5E5E5] bg-white text-[#737373] hover:text-[#0A0A0A] flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export</span>
+          </button>
+
+          <button
             onClick={() => {
               if (selectionMode) exitSelectionMode();
               else setSelectionMode(true);
@@ -684,6 +695,13 @@ export const TransactionsPanel: React.FC<Props> = ({
             </button>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              disabled={selectedIdList.length === 0}
+              onClick={() => setExportOpen(true)}
+              className="px-2.5 py-1 border border-white/30 hover:bg-white hover:text-[#0A0A0A] disabled:opacity-40 cursor-pointer"
+            >
+              Export ({selectedIdList.length})
+            </button>
             <button
               disabled={selectedIdList.length === 0}
               onClick={() => {
@@ -1673,6 +1691,14 @@ export const TransactionsPanel: React.FC<Props> = ({
           </div>
         </div>
       )}
+
+      <ExportCashflowModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        accountActiveTxs={accountActiveTxs}
+        selectableTxs={levelTransactions}
+        initialSelectedIds={selectedIdList}
+      />
     </section>
   );
 };
