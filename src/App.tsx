@@ -632,6 +632,15 @@ export function App() {
               <span className="hidden sm:inline">{showArchived ? 'Archive ON' : 'Archive'}</span>
             </button>
 
+            {state.currentUser.avatarUrl && (
+              <img
+                src={state.currentUser.avatarUrl}
+                alt={state.currentUser.name}
+                className="w-7 h-7 border border-[#E5E5E5] object-cover"
+                referrerPolicy="no-referrer"
+              />
+            )}
+
             <button
               onClick={handleLogout}
               title={`Logout (${state.currentUser.email})`}
