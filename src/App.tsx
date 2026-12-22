@@ -296,6 +296,21 @@ export function App() {
     [state.categories, activeWorkspaceId]
   );
 
+  const hasGoalBadge = useMemo(() => {
+    for (const acc of wsAccounts.filter((a) => !a.archived)) {
+      const accGoals = wsGoals.filter((g) => !g.archived && g.accountId === acc.id);
+      if (accGoals.length === 0) continue;
+      const bal = computeAccountBalance(acc, wsTransactions);
+      const allocated = accGoals.reduce((s, g) => s + (g.allocatedAmount ?? 0), 0);
+      const unallocated = bal - allocated;
+      if (unallocated < 0) return true;
+      if (unallocated > 0 && accGoals.some((g) => (g.allocatedAmount ?? 0) < g.targetAmount)) {
+        return true;
+      }
+    }
+    return false;
+  }, [wsAccounts, wsGoals, wsTransactions]);
+
   const savedThemeId = activeWorkspace?.themeId ?? 'editorial-obsidian';
   const activeTheme = useMemo(
     () => getThemeById(previewThemeId ?? savedThemeId),
@@ -957,21 +972,6 @@ export function App() {
       };
     })
     .filter((s) => s.value > 0);
-
-  const hasGoalBadge = useMemo(() => {
-    for (const acc of wsAccounts.filter((a) => !a.archived)) {
-      const accGoals = wsGoals.filter((g) => !g.archived && g.accountId === acc.id);
-      if (accGoals.length === 0) continue;
-      const bal = computeAccountBalance(acc, wsTransactions);
-      const allocated = accGoals.reduce((s, g) => s + (g.allocatedAmount ?? 0), 0);
-      const unallocated = bal - allocated;
-      if (unallocated < 0) return true;
-      if (unallocated > 0 && accGoals.some((g) => (g.allocatedAmount ?? 0) < g.targetAmount)) {
-        return true;
-      }
-    }
-    return false;
-  }, [wsAccounts, wsGoals, wsTransactions]);
 
   const navItems: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
     { key: 'overview', label: 'Overview', icon: <LayoutGrid className="w-4 h-4" /> },
