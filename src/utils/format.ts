@@ -54,23 +54,25 @@ export function currentMonthISO(): string {
 }
 
 /**
- * Compute account balance from initialBalance + all top-level active transactions.
- * Top-level transactions represent the cashflow impact on the account;
- * sub-transactions are breakdowns inside a parent transaction (like a folder).
+ * Compute account balance from initialBalance + done transactions across any nesting depth.
+ * If a parent transaction is 'done', it counts as a whole (without double-counting its children).
+ * If a parent transaction is 'draft', we recurse into its children so any 'done' sub-transactions
+ * (at any level) still contribute to the Done balance.
  */
 export function computeAccountBalance(account: Account, transactions: Transaction[]): number {
-  const topLevel = transactions.filter(
-    (t) => t.accountId === account.id && t.parentId === null && !t.archived
-  );
-  return topLevel.reduce((acc, tx) => {
-    // Draft checklist transactions still represent allocated cash if user wants, or only done?
-    // Wait: user said "bisa jadi aku sudah membuat transaksi hari ini. tapi itu hanya aku tarik jadi cash,
-    // tapi sub transaksi di dalam nya belum aku lakukan saat itu juga."
-    // So top-level transaction affects balance, while checklist draft items inside are tracked as draft/done!
-    // If a top-level transaction itself has checklistEnabled and is 'draft', we don't deduct it until done.
-    if (tx.status !== 'done') return acc;
-    return tx.type === 'in' ? acc + tx.amount : acc - tx.amount;
-  }, account.initialBalance);
+  const active = transactions.filter((t) => t.accountId === account.id && !t.archived);
+
+  const sumDone = (parentId: string | null): number => {
+    const children = active.filter((t) => t.parentId === parentId);
+    return children.reduce((acc, tx) => {
+      if (tx.status === 'done') {
+        return tx.type === 'in' ? acc + tx.amount : acc - tx.amount;
+      }
+      return acc + sumDone(tx.id);
+    }, 0);
+  };
+
+  return account.initialBalance + sumDone(null);
 }
 
 /**
