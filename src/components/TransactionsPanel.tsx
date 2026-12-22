@@ -943,8 +943,7 @@ export const TransactionsPanel: React.FC<Props> = ({
                 (c) => c.parentId === tx.id && !c.archived
               ).length;
               const mismatch = getSubMismatch(tx);
-              const txLevelKey = `${effectiveAccountId ?? ''}:${tx.parentId ?? 'root'}`;
-              const showCheckbox = Boolean(checklistLevels[txLevelKey]) || tx.checklistEnabled;
+              const showCheckbox = isChecklistMode;
               const isDraft = showCheckbox && tx.status === 'draft';
               const monthText = formatMonthLabel(tx.date ? tx.date.slice(0, 7) : tx.month);
 

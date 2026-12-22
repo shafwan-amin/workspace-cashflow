@@ -18,7 +18,7 @@ export const CategoryDistributionChart: React.FC<Props> = ({ transactions, categ
         !t.archived &&
         t.parentId === null &&
         t.type === viewType &&
-        (!t.checklistEnabled || t.status === 'done')
+        t.status === 'done'
     );
 
     const map = new Map<string, { name: string; color: string; amount: number; count: number }>();

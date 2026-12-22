@@ -68,7 +68,7 @@ export function computeAccountBalance(account: Account, transactions: Transactio
     // tapi sub transaksi di dalam nya belum aku lakukan saat itu juga."
     // So top-level transaction affects balance, while checklist draft items inside are tracked as draft/done!
     // If a top-level transaction itself has checklistEnabled and is 'draft', we don't deduct it until done.
-    if (tx.checklistEnabled && tx.status === 'draft') return acc;
+    if (tx.status !== 'done') return acc;
     return tx.type === 'in' ? acc + tx.amount : acc - tx.amount;
   }, account.initialBalance);
 }
@@ -97,7 +97,7 @@ export function computeHistoricalMonthlyIncrement(
       t.accountId === accountId &&
       t.parentId === null &&
       !t.archived &&
-      (!t.checklistEnabled || t.status === 'done')
+      t.status === 'done'
   );
 
   if (accountTxs.length === 0) return 1_000_000;
