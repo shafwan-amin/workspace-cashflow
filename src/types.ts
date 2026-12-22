@@ -38,6 +38,7 @@ export interface Account {
   bank: string;
   initialBalance: number;
   accentColor: string;
+  iconId?: string;
   adminFee: AdminFeeConfig;
   archived: boolean;
   createdAt: string;

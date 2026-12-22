@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Account, Goal, Transaction } from '../types';
 import { SearchableSelect } from './SearchableSelect';
+import { BankLogo } from './BankIconPicker';
 import {
   computeAccountBalance,
   computeGoalMilestones,
@@ -212,8 +213,9 @@ export const GoalsPanel: React.FC<Props> = ({
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
-                    <div className="font-mono-tech text-[10px] uppercase opacity-75">
-                      EXP POOL // {acc.name}
+                    <div className="font-mono-tech text-[10px] uppercase opacity-75 flex items-center gap-1.5">
+                      <BankLogo iconId={acc.iconId} accentColor={acc.accentColor} size="sm" />
+                      <span>EXP POOL // {acc.name}</span>
                     </div>
                     <div className="font-mono-tech text-xs mt-0.5 opacity-85">
                       Saldo Rekening: {formatIDR(info.accountBalance)} • Dialokasikan:{' '}
@@ -366,8 +368,9 @@ export const GoalsPanel: React.FC<Props> = ({
                       <span className="font-mono-tech text-[10px] px-2 py-0.5 border border-[#E5E5E5] text-[#737373] uppercase">
                         RANK: {stats.rankTitle}
                       </span>
-                      <span className="font-mono-tech text-[10px] text-[#737373] uppercase">
-                        {acc.name}
+                      <span className="font-mono-tech text-[10px] text-[#737373] uppercase inline-flex items-center gap-1.5">
+                        <BankLogo iconId={acc.iconId} accentColor={acc.accentColor} size="sm" />
+                        <span>{acc.name}</span>
                       </span>
                     </div>
                     <h3 className="text-base sm:text-lg font-medium">{goal.title}</h3>

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Pencil, Check, X, Trophy, Quote } from 'lucide-react';
 import { Account, Goal, Transaction } from '../types';
+import { BankLogo } from './BankIconPicker';
 import {
   computeAccountBalance,
   computeGoalMilestones,
@@ -145,8 +146,11 @@ export const OverviewGoalsCard: React.FC<Props> = ({
                     </span>
                   </div>
                   {acc && (
-                    <div className="font-mono-tech text-[10px] text-[#737373] mt-0.5">
-                      {acc.name} • EXP {formatIDR(allocated)} / {formatIDR(goal.targetAmount)}
+                    <div className="font-mono-tech text-[10px] text-[#737373] mt-0.5 flex items-center gap-1.5">
+                      <BankLogo iconId={acc.iconId} accentColor={acc.accentColor} size="sm" />
+                      <span>
+                        {acc.name} • EXP {formatIDR(allocated)} / {formatIDR(goal.targetAmount)}
+                      </span>
                     </div>
                   )}
                 </div>

@@ -27,6 +27,7 @@ import {
 import { ExportCashflowModal } from './ExportCashflowModal';
 import { SearchableCategorySelect } from './SearchableCategorySelect';
 import { SearchableSelect } from './SearchableSelect';
+import { BankLogo } from './BankIconPicker';
 import { Account, BillGroup, BillItem, Category, Transaction, TransactionType } from '../types';
 import {
   computeAccountBalance,
@@ -590,9 +591,14 @@ export const TransactionsPanel: React.FC<Props> = ({
                   : 'border-[#E5E5E5] bg-white hover:border-[#0A0A0A]'
               }`}
             >
-              <div className="text-xs font-medium">{acc.name}</div>
-              <div className="font-mono-tech text-[10px] opacity-75">
-                {formatIDR(computeAccountBalance(acc, transactions))}
+              <div className="flex items-center gap-2">
+                <BankLogo iconId={acc.iconId} accentColor={acc.accentColor} size="sm" />
+                <div>
+                  <div className="text-xs font-medium">{acc.name}</div>
+                  <div className="font-mono-tech text-[10px] opacity-75">
+                    {formatIDR(computeAccountBalance(acc, transactions))}
+                  </div>
+                </div>
               </div>
             </button>
           );
@@ -601,18 +607,23 @@ export const TransactionsPanel: React.FC<Props> = ({
 
       {/* Account Summary & Action Bar */}
       <div className="bg-white border border-[#E5E5E5] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <p className="font-mono-tech text-[10px] uppercase tracking-[0.15em] text-[#737373]">
-            {isAllAccounts ? 'SEMUA REKENING' : activeAccount!.bank} //{' '}
-            {showArchived ? 'ARSIP' : 'AKTIF'}
-          </p>
-          <div className="flex flex-wrap items-baseline gap-2 mt-0.5">
-            <h2 className="text-lg font-medium">
-              {isAllAccounts ? 'Semua Rekening' : activeAccount!.name}
-            </h2>
-            <span className="font-mono-tech text-base font-semibold">
-              {formatIDR(accountBalance)}
-            </span>
+        <div className="flex items-center gap-3">
+          {!isAllAccounts && activeAccount && (
+            <BankLogo iconId={activeAccount.iconId} accentColor={activeAccount.accentColor} size="lg" />
+          )}
+          <div>
+            <p className="font-mono-tech text-[10px] uppercase tracking-[0.15em] text-[#737373]">
+              {isAllAccounts ? 'SEMUA REKENING' : activeAccount!.bank} //{' '}
+              {showArchived ? 'ARSIP' : 'AKTIF'}
+            </p>
+            <div className="flex flex-wrap items-baseline gap-2 mt-0.5">
+              <h2 className="text-lg font-medium">
+                {isAllAccounts ? 'Semua Rekening' : activeAccount!.name}
+              </h2>
+              <span className="font-mono-tech text-base font-semibold">
+                {formatIDR(accountBalance)}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -1053,11 +1064,18 @@ export const TransactionsPanel: React.FC<Props> = ({
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-tech text-[11px] text-[#737373]">
                         <span>{monthText}</span>
-                        {isAllAccounts && (
-                          <span>
-                            • {accounts.find((a) => a.id === tx.accountId)?.name ?? 'Rekening'}
-                          </span>
-                        )}
+                        {isAllAccounts && (() => {
+                          const txAcc = accounts.find((a) => a.id === tx.accountId);
+                          return (
+                            <span className="inline-flex items-center gap-1">
+                              <span>•</span>
+                              {txAcc && (
+                                <BankLogo iconId={txAcc.iconId} accentColor={txAcc.accentColor} size="sm" />
+                              )}
+                              <span>{txAcc?.name ?? 'Rekening'}</span>
+                            </span>
+                          );
+                        })()}
                         <button
                           onClick={() => {
                             setShowNestedTx(false);
@@ -1280,11 +1298,18 @@ export const TransactionsPanel: React.FC<Props> = ({
                     {/* Month + Sub-Folder link inline */}
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-tech text-[11px] text-[#737373]">
                       <span>{monthText}</span>
-                      {isAllAccounts && (
-                        <span>
-                          • {accounts.find((a) => a.id === tx.accountId)?.name ?? 'Rekening'}
-                        </span>
-                      )}
+                      {isAllAccounts && (() => {
+                        const txAcc = accounts.find((a) => a.id === tx.accountId);
+                        return (
+                          <span className="inline-flex items-center gap-1">
+                            <span>•</span>
+                            {txAcc && (
+                              <BankLogo iconId={txAcc.iconId} accentColor={txAcc.accentColor} size="sm" />
+                            )}
+                            <span>{txAcc?.name ?? 'Rekening'}</span>
+                          </span>
+                        );
+                      })()}
                       <button
                         onClick={() => setCurrentParentId(tx.id)}
                         className="inline-flex items-center gap-1 text-[#0A0A0A] hover:underline cursor-pointer"

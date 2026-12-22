@@ -441,6 +441,7 @@ export function App() {
     bank: string;
     initialBalance: number;
     accentColor: string;
+    iconId?: string;
     adminFeeEnabled: boolean;
     adminFeeAmount: number;
     adminFeeDay: number;
@@ -454,6 +455,7 @@ export function App() {
       bank: data.bank,
       initialBalance: 0,
       accentColor: data.accentColor,
+      iconId: data.iconId,
       adminFee: {
         enabled: data.adminFeeEnabled,
         amount: data.adminFeeAmount,
@@ -970,6 +972,7 @@ export function App() {
     bank: a.bank,
     value: computeAccountBalance(a, wsTransactions),
     color: a.accentColor,
+    iconId: a.iconId,
   }));
 
   const allTxPieSlices = activeAccountsForChart.map((a) => ({
@@ -1132,7 +1135,7 @@ export function App() {
               transactions={wsTransactions}
               showArchived={showArchived}
               onAddAccount={handleAddAccount}
-              onRenameAccount={(id, name, bank, initialBalance) => {
+              onRenameAccount={(id, name, bank, initialBalance, iconId) => {
                 const nowIso = new Date().toISOString();
                 setState((p) => {
                   const targetAcc = p.accounts.find((a) => a.id === id);
@@ -1205,7 +1208,7 @@ export function App() {
                   return {
                     ...p,
                     accounts: p.accounts.map((a) =>
-                      a.id === id ? { ...a, name, bank, initialBalance: 0 } : a
+                      a.id === id ? { ...a, name, bank, initialBalance: 0, iconId } : a
                     ),
                     transactions: nextTransactions,
                   };

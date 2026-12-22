@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Account, Transaction } from '../types';
 import { computeAccountBalance, formatIDR } from '../utils/format';
+import { BankIconPicker, BankLogo } from './BankIconPicker';
 
 interface Props {
   accounts: Account[];
@@ -23,11 +24,18 @@ interface Props {
     bank: string;
     initialBalance: number;
     accentColor: string;
+    iconId?: string;
     adminFeeEnabled: boolean;
     adminFeeAmount: number;
     adminFeeDay: number;
   }) => void;
-  onRenameAccount: (id: string, name: string, bank: string, initialBalance: number) => void;
+  onRenameAccount: (
+    id: string,
+    name: string,
+    bank: string,
+    initialBalance: number,
+    iconId?: string
+  ) => void;
   onArchiveAccount: (id: string, archived: boolean) => void;
   onDeleteAccount: (id: string) => void;
   onSelectAccount: (id: string) => void;
@@ -55,6 +63,7 @@ export const AccountsPanel: React.FC<Props> = ({
   const [bank, setBank] = useState('');
   const [initialBalance, setInitialBalance] = useState('');
   const [accentColor, setAccentColor] = useState(ACCENT_COLORS[0]);
+  const [iconId, setIconId] = useState('');
   const [adminFeeEnabled, setAdminFeeEnabled] = useState(false);
   const [adminFeeAmount, setAdminFeeAmount] = useState('15000');
   const [adminFeeDay, setAdminFeeDay] = useState('25');
@@ -63,6 +72,7 @@ export const AccountsPanel: React.FC<Props> = ({
   const [renameName, setRenameName] = useState('');
   const [renameBank, setRenameBank] = useState('');
   const [renameInitialBalance, setRenameInitialBalance] = useState('0');
+  const [renameIconId, setRenameIconId] = useState('');
 
   const visibleAccounts = accounts.filter((a) => {
     if (a.archived !== showArchived) return false;
@@ -81,6 +91,7 @@ export const AccountsPanel: React.FC<Props> = ({
       bank: bank.trim() || 'Bank',
       initialBalance: Number(initialBalance) || 0,
       accentColor,
+      iconId: iconId || undefined,
       adminFeeEnabled,
       adminFeeAmount: Number(adminFeeAmount) || 0,
       adminFeeDay: Math.min(28, Math.max(1, Number(adminFeeDay) || 1)),
@@ -88,6 +99,7 @@ export const AccountsPanel: React.FC<Props> = ({
     setName('');
     setBank('');
     setInitialBalance('');
+    setIconId('');
     setAdminFeeEnabled(false);
     setModalOpen(false);
   };
@@ -99,7 +111,8 @@ export const AccountsPanel: React.FC<Props> = ({
       renamingAcc.id,
       renameName.trim(),
       renameBank.trim() || renamingAcc.bank,
-      Number(renameInitialBalance) || 0
+      Number(renameInitialBalance) || 0,
+      renameIconId || undefined
     );
     setRenamingAcc(null);
   };
@@ -181,10 +194,7 @@ export const AccountsPanel: React.FC<Props> = ({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 mb-1">
-                      <span
-                        className="w-2.5 h-2.5 shrink-0"
-                        style={{ backgroundColor: acc.accentColor }}
-                      />
+                      <BankLogo iconId={acc.iconId} accentColor={acc.accentColor} size="md" />
                       <span className="font-mono-tech text-[10px] uppercase tracking-wider text-[#737373] truncate">
                         {acc.bank}
                       </span>
@@ -214,6 +224,7 @@ export const AccountsPanel: React.FC<Props> = ({
                           setRenameName(acc.name);
                           setRenameBank(acc.bank);
                           setRenameInitialBalance(String(currentInit));
+                          setRenameIconId(acc.iconId ?? '');
                         }}
                         title="Edit Rekening & Saldo Awal"
                         className="p-2 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
@@ -325,6 +336,7 @@ export const AccountsPanel: React.FC<Props> = ({
                   className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] font-mono-tech focus:border-[#0A0A0A] focus:outline-none"
                 />
               </div>
+              <BankIconPicker value={renameIconId} onChange={setRenameIconId} />
               <button
                 type="submit"
                 className="w-full py-3 bg-[#0A0A0A] text-white text-sm font-medium hover:bg-neutral-800 cursor-pointer"
@@ -410,6 +422,8 @@ export const AccountsPanel: React.FC<Props> = ({
                   ))}
                 </div>
               </div>
+
+              <BankIconPicker value={iconId} onChange={setIconId} />
 
               {/* Admin Fee Section */}
               <div className="p-3.5 border border-[#E5E5E5] bg-[#FAFAFA] space-y-3">

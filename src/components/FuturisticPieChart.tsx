@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { formatCompactIDR, formatIDR } from '../utils/format';
+import { BankLogo } from './BankIconPicker';
 
 export interface PieSlice {
   id: string;
@@ -7,6 +8,7 @@ export interface PieSlice {
   bank: string;
   value: number;
   color: string;
+  iconId?: string;
 }
 
 interface Props {
@@ -223,10 +225,7 @@ export const FuturisticPieChart: React.FC<Props> = ({
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className="w-2.5 h-2.5 shrink-0"
-                        style={{ backgroundColor: displayColor }}
-                      />
+                      <BankLogo iconId={s.iconId} accentColor={displayColor} size="sm" />
                       <div className="truncate">
                         <div className="text-sm font-normal truncate">{s.label}</div>
                         <div className="font-mono-tech text-[10px] text-neutral-400 uppercase">
