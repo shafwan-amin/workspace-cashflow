@@ -1193,7 +1193,15 @@ export function App() {
             onUpdateGoal={(id, patch) => {
               setState((p) => ({
                 ...p,
-                goals: p.goals.map((g) => (g.id === id ? { ...g, ...patch } : g)),
+                goals: p.goals.map((g) => {
+                  if (g.id !== id) return g;
+                  const accountChanged = Boolean(patch.accountId && patch.accountId !== g.accountId);
+                  return {
+                    ...g,
+                    ...patch,
+                    ...(accountChanged ? { allocatedAmount: 0, highestReachedMilestone: 0 } : {}),
+                  };
+                }),
               }));
               notify('Goal diperbarui');
             }}

@@ -37,7 +37,12 @@ interface Props {
   }) => void;
   onUpdateGoal: (
     id: string,
-    patch: { title: string; targetAmount: number; monthlyIncrementOverride?: number }
+    patch: {
+      accountId?: string;
+      title: string;
+      targetAmount: number;
+      monthlyIncrementOverride?: number;
+    }
   ) => void;
   onAllocateGoals: (updates: Array<{ goalId: string; delta: number }>) => void;
   onArchiveGoal: (id: string, archived: boolean) => void;
@@ -62,6 +67,7 @@ export const GoalsPanel: React.FC<Props> = ({
   const [monthlyOverride, setMonthlyOverride] = useState('');
 
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
+  const [editAccountId, setEditAccountId] = useState('');
   const [editTitle, setEditTitle] = useState('');
   const [editTarget, setEditTarget] = useState('');
   const [editOverride, setEditOverride] = useState('');
@@ -303,6 +309,7 @@ export const GoalsPanel: React.FC<Props> = ({
                       <button
                         onClick={() => {
                           setEditingGoal(goal);
+                          setEditAccountId(goal.accountId);
                           setEditTitle(goal.title);
                           setEditTarget(String(goal.targetAmount));
                           setEditOverride(
@@ -532,6 +539,7 @@ export const GoalsPanel: React.FC<Props> = ({
                 e.preventDefault();
                 if (!editTitle.trim() || !Number(editTarget)) return;
                 onUpdateGoal(editingGoal.id, {
+                  accountId: editAccountId || editingGoal.accountId,
                   title: editTitle.trim(),
                   targetAmount: Number(editTarget),
                   monthlyIncrementOverride: editOverride ? Number(editOverride) : undefined,
@@ -540,6 +548,26 @@ export const GoalsPanel: React.FC<Props> = ({
               }}
               className="p-5 space-y-4"
             >
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                  Rekening
+                </label>
+                <SearchableSelect
+                  value={editAccountId}
+                  onChange={setEditAccountId}
+                  placeholder="Cari atau pilih rekening..."
+                  options={activeAccounts.map((a) => ({
+                    value: a.id,
+                    label: `${a.name} (${a.bank})`,
+                    color: a.accentColor,
+                  }))}
+                />
+                {editAccountId && editingGoal.accountId !== editAccountId && (
+                  <p className="text-[11px] text-amber-700 mt-1">
+                    Mengganti rekening akan mereset semua milestone goal ini ke awal.
+                  </p>
+                )}
+              </div>
               <div>
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                   Nama Goal
