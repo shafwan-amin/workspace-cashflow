@@ -98,3 +98,65 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #737373;
 }
+
+/* RPG Level-Up Golden Upward Light Burst Animation */
+@keyframes levelUpSweep {
+  0% {
+    transform: translateY(110%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-130%);
+    opacity: 0;
+  }
+}
+
+@keyframes levelUpGlow {
+  0% {
+    box-shadow: 0 0 0 rgba(250, 204, 21, 0);
+    border-color: #facc15;
+  }
+  30% {
+    box-shadow: 0 0 28px rgba(250, 204, 21, 0.55), inset 0 0 22px rgba(253, 224, 71, 0.35);
+    border-color: #eab308;
+  }
+  100% {
+    box-shadow: 0 0 0 rgba(250, 204, 21, 0);
+  }
+}
+
+@keyframes levelUpParticle {
+  0% {
+    transform: translateY(20px) scale(0.6);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-90px) scale(1.25);
+    opacity: 0;
+  }
+}
+
+.animate-levelup-card {
+  animation: levelUpGlow 0.95s ease-out forwards;
+}
+
+.levelup-beam {
+  background: linear-gradient(
+    to top,
+    rgba(250, 204, 21, 0) 0%,
+    rgba(250, 204, 21, 0.45) 45%,
+    rgba(254, 240, 138, 0.75) 60%,
+    rgba(250, 204, 21, 0) 100%
+  );
+  animation: levelUpSweep 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.levelup-particle {
+  animation: levelUpParticle 0.85s ease-out forwards;
+}

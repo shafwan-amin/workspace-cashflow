@@ -72,10 +72,51 @@ export const GoalsPanel: React.FC<Props> = ({
   const [editTarget, setEditTarget] = useState('');
   const [editOverride, setEditOverride] = useState('');
 
-  // Custom EXP allocation inputs per goal
+  // Custom EXP allocation & downgrade inputs per goal
   const [customExp, setCustomExp] = useState<Record<string, string>>({});
+  const [downgradeOpen, setDowngradeOpen] = useState<Record<string, boolean>>({});
+  const [downgradeAmount, setDowngradeAmount] = useState<Record<string, string>>({});
+  // Golden upward light-burst animation state
+  const [burstGoals, setBurstGoals] = useState<Record<string, number>>({});
+  const [burstMilestones, setBurstMilestones] = useState<Record<string, number[]>>({});
   // Minus-deficit deduction inputs per goal
   const [deductInputs, setDeductInputs] = useState<Record<string, string>>({});
+
+  const triggerLevelUpEffect = (
+    goal: Goal,
+    acc: Account,
+    delta: number,
+    prevLevel: number
+  ) => {
+    if (delta <= 0) return;
+    const allocatedAfter = Math.min(goal.targetAmount, (goal.allocatedAmount ?? 0) + delta);
+    const hist = computeHistoricalMonthlyIncrement(acc.id, transactions);
+    const nextStats = computeGoalMilestones(goal, allocatedAfter, hist);
+    const newlyAchieved = nextStats.milestones
+      .filter((m) => m.status === 'completed' && m.level > prevLevel)
+      .map((m) => m.level);
+
+    const stamp = Date.now();
+    setBurstGoals((p) => ({ ...p, [goal.id]: stamp }));
+    if (newlyAchieved.length > 0) {
+      setBurstMilestones((p) => ({ ...p, [goal.id]: newlyAchieved }));
+    }
+    setTimeout(() => {
+      setBurstGoals((p) => {
+        if (p[goal.id] !== stamp) return p;
+        const next = { ...p };
+        delete next[goal.id];
+        return next;
+      });
+      if (newlyAchieved.length > 0) {
+        setBurstMilestones((p) => {
+          const next = { ...p };
+          delete next[goal.id];
+          return next;
+        });
+      }
+    }, 950);
+  };
 
   const activeAccounts = accounts.filter((a) => !a.archived);
   const activeGoalsAll = goals.filter((g) => !g.archived);
@@ -284,8 +325,30 @@ export const GoalsPanel: React.FC<Props> = ({
             const stats = computeGoalMilestones(goal, allocated, historicalInc);
             const stepCost = Math.min(stats.monthlyIncrement, remainingToTarget, Math.max(0, unallocated));
 
+            const isGoalBursting = Boolean(burstGoals[goal.id]);
+            const burstingLvls = burstMilestones[goal.id] ?? [];
+
             return (
-              <div key={goal.id} className="bg-white border border-[#E5E5E5] p-4 sm:p-6 space-y-5">
+              <div
+                key={goal.id}
+                className={`relative overflow-hidden bg-white border border-[#E5E5E5] p-4 sm:p-6 space-y-5 ${
+                  isGoalBursting ? 'animate-levelup-card' : ''
+                }`}
+              >
+                {isGoalBursting && (
+                  <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+                    <div className="levelup-beam absolute inset-x-0 bottom-0 h-full" />
+                    <span className="levelup-particle absolute bottom-2 left-[18%] w-2 h-2 rounded-full bg-yellow-300 shadow-[0_0_10px_#facc15]" />
+                    <span
+                      className="levelup-particle absolute bottom-3 left-[46%] w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_12px_#fbbf24]"
+                      style={{ animationDelay: '70ms' }}
+                    />
+                    <span
+                      className="levelup-particle absolute bottom-2 left-[76%] w-2 h-2 rounded-full bg-yellow-200 shadow-[0_0_10px_#fde047]"
+                      style={{ animationDelay: '130ms' }}
+                    />
+                  </div>
+                )}
                 {/* Header */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -389,70 +452,114 @@ export const GoalsPanel: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {/* RPG Level-Up EXP Allocation Controls */}
+                {/* RPG Level-Up & Downgrade EXP Controls */}
                 {!goal.archived && (
-                  <div className="p-3 border border-[#E5E5E5] bg-[#FAFAFA] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {remainingToTarget > 0 && unallocated > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onAllocateGoals([{ goalId: goal.id, delta: stepCost }])
-                          }
-                          className="px-3 py-1.5 bg-[#0A0A0A] text-white text-xs font-mono-tech uppercase hover:bg-neutral-800 flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Zap className="w-3.5 h-3.5 text-amber-300" />
-                          <span>LVL UP (+{formatCompactIDR(stepCost)})</span>
-                        </button>
-                      )}
-                      {remainingToTarget > 0 && unallocated > 0 && (
-                        <div className="flex items-center gap-1">
-                          <input
-                            type="number"
-                            min={1}
-                            max={Math.min(remainingToTarget, unallocated)}
-                            value={customExp[goal.id] ?? ''}
-                            onChange={(e) =>
-                              setCustomExp((p) => ({ ...p, [goal.id]: e.target.value }))
-                            }
-                            placeholder={`Max ${formatCompactIDR(Math.min(remainingToTarget, unallocated))}`}
-                            className="w-32 px-2.5 py-1.5 text-xs border border-[#E5E5E5] bg-white font-mono-tech"
-                          />
+                  <div className="p-3 border border-[#E5E5E5] bg-[#FAFAFA] space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {remainingToTarget > 0 && unallocated > 0 && (
                           <button
                             type="button"
                             onClick={() => {
-                              const raw = Number(customExp[goal.id] || 0);
-                              const amt = Math.min(raw, remainingToTarget, unallocated);
-                              if (amt <= 0) return;
-                              onAllocateGoals([{ goalId: goal.id, delta: amt }]);
-                              setCustomExp((p) => ({ ...p, [goal.id]: '' }));
+                              triggerLevelUpEffect(goal, acc, stepCost, stats.currentLevel);
+                              onAllocateGoals([{ goalId: goal.id, delta: stepCost }]);
                             }}
-                            className="px-2.5 py-1.5 border border-[#0A0A0A] bg-white text-xs font-mono-tech uppercase hover:bg-[#0A0A0A] hover:text-white cursor-pointer"
+                            className="px-3 py-1.5 bg-[#0A0A0A] text-white text-xs font-mono-tech uppercase hover:bg-neutral-800 flex items-center gap-1.5 cursor-pointer"
                           >
-                            Setor EXP
+                            <Zap className="w-3.5 h-3.5 text-amber-300" />
+                            <span>LVL UP (+{formatCompactIDR(stepCost)})</span>
                           </button>
-                        </div>
-                      )}
-                      {remainingToTarget === 0 && (
-                        <span className="font-mono-tech text-xs text-emerald-700 font-semibold">
-                          MAX LEVEL TERCAPAI
-                        </span>
+                        )}
+                        {remainingToTarget > 0 && unallocated > 0 && (
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={1}
+                              max={Math.min(remainingToTarget, unallocated)}
+                              value={customExp[goal.id] ?? ''}
+                              onChange={(e) =>
+                                setCustomExp((p) => ({ ...p, [goal.id]: e.target.value }))
+                              }
+                              placeholder={`Max ${formatCompactIDR(Math.min(remainingToTarget, unallocated))}`}
+                              className="w-32 px-2.5 py-1.5 text-xs border border-[#E5E5E5] bg-white font-mono-tech"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const raw = Number(customExp[goal.id] || 0);
+                                const amt = Math.min(raw, remainingToTarget, unallocated);
+                                if (amt <= 0) return;
+                                triggerLevelUpEffect(goal, acc, amt, stats.currentLevel);
+                                onAllocateGoals([{ goalId: goal.id, delta: amt }]);
+                                setCustomExp((p) => ({ ...p, [goal.id]: '' }));
+                              }}
+                              className="px-2.5 py-1.5 border border-[#0A0A0A] bg-white text-xs font-mono-tech uppercase hover:bg-[#0A0A0A] hover:text-white cursor-pointer"
+                            >
+                              Setor EXP
+                            </button>
+                          </div>
+                        )}
+                        {remainingToTarget === 0 && (
+                          <span className="font-mono-tech text-xs text-emerald-700 font-semibold">
+                            MAX LEVEL TERCAPAI
+                          </span>
+                        )}
+                      </div>
+
+                      {allocated > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDowngradeOpen((p) => ({ ...p, [goal.id]: !p[goal.id] }));
+                            setDowngradeAmount((p) => ({ ...p, [goal.id]: '' }));
+                          }}
+                          className="self-start sm:self-auto px-2.5 py-1.5 border border-[#E5E5E5] bg-white text-[11px] font-mono-tech uppercase text-[#737373] hover:text-[#0A0A0A] hover:border-[#0A0A0A] flex items-center gap-1 cursor-pointer"
+                        >
+                          <Minus className="w-3 h-3" />
+                          <span>Downgrade</span>
+                        </button>
                       )}
                     </div>
 
-                    {allocated > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const deductAmt = Math.min(allocated, stats.monthlyIncrement);
-                          onAllocateGoals([{ goalId: goal.id, delta: -deductAmt }]);
+                    {downgradeOpen[goal.id] && allocated > 0 && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const raw = Number(downgradeAmount[goal.id] || 0);
+                          const amt = Math.min(allocated, Math.max(0, raw));
+                          if (amt <= 0) return;
+                          onAllocateGoals([{ goalId: goal.id, delta: -amt }]);
+                          setDowngradeOpen((p) => ({ ...p, [goal.id]: false }));
+                          setDowngradeAmount((p) => ({ ...p, [goal.id]: '' }));
                         }}
-                        title="Tarik 1 milestone kembali ke saldo belum dialokasikan"
-                        className="self-start sm:self-auto px-2.5 py-1.5 border border-[#E5E5E5] bg-white text-[11px] font-mono-tech uppercase text-[#737373] hover:text-[#0A0A0A] hover:border-[#0A0A0A] flex items-center gap-1 cursor-pointer"
+                        className="pt-2 border-t border-[#E5E5E5] flex flex-wrap items-center gap-2"
                       >
-                        <Minus className="w-3 h-3" />
-                        <span>Tarik {formatCompactIDR(Math.min(allocated, stats.monthlyIncrement))}</span>
-                      </button>
+                        <input
+                          required
+                          type="number"
+                          min={1}
+                          max={allocated}
+                          value={downgradeAmount[goal.id] ?? ''}
+                          onChange={(e) =>
+                            setDowngradeAmount((p) => ({ ...p, [goal.id]: e.target.value }))
+                          }
+                          placeholder={`Nominal downgrade (Max ${formatIDR(allocated)})`}
+                          className="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs border border-[#E5E5E5] bg-white font-mono-tech"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-1.5 bg-[#0A0A0A] text-white text-xs font-mono-tech uppercase hover:bg-neutral-800 cursor-pointer"
+                        >
+                          Submit Downgrade
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDowngradeOpen((p) => ({ ...p, [goal.id]: false }))}
+                          className="px-2.5 py-1.5 border border-[#E5E5E5] bg-white text-xs font-mono-tech uppercase cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                      </form>
                     )}
                   </div>
                 )}
@@ -482,10 +589,11 @@ export const GoalsPanel: React.FC<Props> = ({
                       const isDone = m.status === 'completed';
                       const isCurrent = m.status === 'current';
                       const isStepback = m.status === 'stepback';
+                      const isMilestoneBursting = burstingLvls.includes(m.level);
                       return (
                         <div
                           key={m.level}
-                          className={`min-w-[116px] shrink-0 p-3 border transition-colors ${
+                          className={`relative overflow-hidden min-w-[116px] shrink-0 p-3 border transition-colors ${
                             isDone
                               ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
                               : isStepback
@@ -493,8 +601,18 @@ export const GoalsPanel: React.FC<Props> = ({
                                 : isCurrent
                                   ? 'border-[#0A0A0A] bg-[#FAFAFA] ring-1 ring-[#0A0A0A]'
                                   : 'border-[#E5E5E5] bg-white text-[#737373]'
-                          }`}
+                          } ${isMilestoneBursting ? 'animate-levelup-card' : ''}`}
                         >
+                          {isMilestoneBursting && (
+                            <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+                              <div className="levelup-beam absolute inset-x-0 bottom-0 h-full" />
+                              <span className="levelup-particle absolute bottom-1 left-[25%] w-1.5 h-1.5 rounded-full bg-yellow-300 shadow-[0_0_8px_#facc15]" />
+                              <span
+                                className="levelup-particle absolute bottom-1 left-[70%] w-1.5 h-1.5 rounded-full bg-amber-300 shadow-[0_0_8px_#fbbf24]"
+                                style={{ animationDelay: '90ms' }}
+                              />
+                            </div>
+                          )}
                           <div className="flex items-center justify-between mb-1.5">
                             <span className="font-mono-tech text-[10px] font-semibold">
                               LVL {String(m.level).padStart(2, '0')}
