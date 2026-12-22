@@ -18,6 +18,7 @@ interface SearchableSelectProps {
   className?: string;
   inputClassName?: string;
   disabled?: boolean;
+  searchOnlyAfterType?: boolean;
 }
 
 export function SearchableSelect({
@@ -30,12 +31,29 @@ export function SearchableSelect({
   className = '',
   inputClassName = '',
   disabled = false,
+  searchOnlyAfterType = false,
 }: SearchableSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!searchOnlyAfterType) {
+      setDebouncedQuery(query);
+      return;
+    }
+    if (!query.trim()) {
+      setDebouncedQuery('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [query, searchOnlyAfterType]);
 
   const allOptions = useMemo(() => {
     if (!emptyOptionLabel) return options;
@@ -48,14 +66,17 @@ export function SearchableSelect({
   );
 
   const filteredOptions = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = (searchOnlyAfterType ? debouncedQuery : query).trim().toLowerCase();
     if (!q) return allOptions;
     return allOptions.filter(
       (o) =>
         o.label.toLowerCase().includes(q) ||
         (o.keywords ? o.keywords.toLowerCase().includes(q) : false)
     );
-  }, [allOptions, query]);
+  }, [allOptions, query, debouncedQuery, searchOnlyAfterType]);
+
+  const showDropdown =
+    open && (!searchOnlyAfterType || debouncedQuery.trim().length > 0);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -156,7 +177,7 @@ export function SearchableSelect({
         </button>
       </div>
 
-      {open && (
+      {showDropdown && (
         <div
           className="absolute left-0 right-0 top-full mt-1.5 z-50 max-h-56 overflow-y-auto rounded-lg border p-1 shadow-lg"
           style={{

@@ -605,10 +605,10 @@ export function App() {
       type: data.type,
       amount: data.amount,
       notes: data.notes,
-      checklistEnabled: data.checklistEnabled,
-      status: data.checklistEnabled ? 'draft' : 'done',
+      checklistEnabled: true,
+      status: 'draft',
       month: data.month,
-      date: data.checklistEnabled ? null : data.date,
+      date: null,
       archived: false,
       logs: [{ id: uid('log'), action: 'created', by: actorName, at: nowIso }],
       createdAt: nowIso,
@@ -638,10 +638,10 @@ export function App() {
       title: item.title,
       type: 'out',
       amount: item.amount,
-      checklistEnabled,
-      status: checklistEnabled ? 'draft' : 'done',
+      checklistEnabled: true,
+      status: 'draft',
       month,
-      date: checklistEnabled ? null : date,
+      date: null,
       billGroupId,
       billItemId: item.id,
       archived: false,
@@ -828,7 +828,6 @@ export function App() {
     if (!activeWorkspaceId) return;
     const nowIso = new Date().toISOString();
     const curMonth = currentMonthISO();
-    const today = todayISO();
     const generated: Transaction[] = [];
 
     const walk = (list: TemplateItem[], pId: string | null) => {
@@ -843,10 +842,10 @@ export function App() {
           title: item.title,
           type: item.type,
           amount: item.amount,
-          checklistEnabled: item.checklistEnabled,
-          status: item.checklistEnabled ? 'draft' : 'done',
+          checklistEnabled: true,
+          status: 'draft',
           month: curMonth,
-          date: item.checklistEnabled ? null : today,
+          date: null,
           archived: false,
           logs: [{ id: uid('log'), action: 'created (from template)', by: actorName, at: nowIso }],
           createdAt: nowIso,

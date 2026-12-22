@@ -131,16 +131,9 @@ export const TransactionsPanel: React.FC<Props> = ({
   const [exportOpen, setExportOpen] = useState(false);
   const [nestedRootId, setNestedRootId] = useState<string>('');
 
-  // Pagination & Month Window (default: current month .. next month)
+  // Pagination (25 records per page + Load More)
   const PAGE_SIZE = 25;
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
-  const addMonths = (yyyyMm: string, delta: number) => {
-    const [y, m] = yyyyMm.split('-').map(Number);
-    const d = new Date(y, m - 1 + delta, 1);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-  };
-  const [windowStartMonth, setWindowStartMonth] = useState(() => currentMonthISO());
-  const [windowEndMonth, setWindowEndMonth] = useState(() => addMonths(currentMonthISO(), 1));
 
   // Checklist mode is always active by default and cannot be disabled
   const isChecklistMode = true;
@@ -255,10 +248,6 @@ export const TransactionsPanel: React.FC<Props> = ({
         }
       }
       const effectiveDate = t.date ?? `${t.month}-01`;
-      const txMonth = effectiveDate.slice(0, 7);
-      if (!dateFrom && !dateTo) {
-        if (txMonth < windowStartMonth || txMonth > windowEndMonth) return false;
-      }
       if (dateFrom && effectiveDate < dateFrom) return false;
       if (dateTo && effectiveDate > dateTo) return false;
       return true;
@@ -271,7 +260,7 @@ export const TransactionsPanel: React.FC<Props> = ({
         .sort((a, b) => {
           const da = a.date ?? `${a.month}-01`;
           const db = b.date ?? `${b.month}-01`;
-          return da.localeCompare(db) || a.createdAt.localeCompare(b.createdAt);
+          return db.localeCompare(da) || b.createdAt.localeCompare(a.createdAt);
         });
       for (const ch of children) {
         if (matchesFilter(ch)) {
@@ -291,20 +280,14 @@ export const TransactionsPanel: React.FC<Props> = ({
     typeFilter,
     dateFrom,
     dateTo,
-    windowStartMonth,
-    windowEndMonth,
     categories,
   ]);
 
-  // Transactions at THIS level only + search & filter + month window
-  const { levelTransactions, prevHiddenCount, nextHiddenCount } = useMemo(() => {
-    if (!effectiveAccountId) {
-      return { levelTransactions: [], prevHiddenCount: 0, nextHiddenCount: 0 };
-    }
+  // Transactions at THIS level only + search & filter (newest to oldest)
+  const levelTransactions = useMemo(() => {
+    if (!effectiveAccountId) return [];
     const q = searchQuery.trim().toLowerCase();
-    let prevCount = 0;
-    let nextCount = 0;
-    const filtered = transactions
+    return transactions
       .filter((t) => {
         if (t.accountId !== effectiveAccountId) return false;
         if (t.parentId !== currentParentId) return false;
@@ -323,17 +306,6 @@ export const TransactionsPanel: React.FC<Props> = ({
           }
         }
         const effectiveDate = t.date ?? `${t.month}-01`;
-        const txMonth = effectiveDate.slice(0, 7);
-        if (!dateFrom && !dateTo) {
-          if (txMonth < windowStartMonth) {
-            prevCount += 1;
-            return false;
-          }
-          if (txMonth > windowEndMonth) {
-            nextCount += 1;
-            return false;
-          }
-        }
         if (dateFrom && effectiveDate < dateFrom) return false;
         if (dateTo && effectiveDate > dateTo) return false;
         return true;
@@ -341,9 +313,8 @@ export const TransactionsPanel: React.FC<Props> = ({
       .sort((a, b) => {
         const da = a.date ?? `${a.month}-01`;
         const db = b.date ?? `${b.month}-01`;
-        return da.localeCompare(db) || a.createdAt.localeCompare(b.createdAt);
+        return db.localeCompare(da) || b.createdAt.localeCompare(a.createdAt);
       });
-    return { levelTransactions: filtered, prevHiddenCount: prevCount, nextHiddenCount: nextCount };
   }, [
     transactions,
     effectiveAccountId,
@@ -353,8 +324,6 @@ export const TransactionsPanel: React.FC<Props> = ({
     searchQuery,
     dateFrom,
     dateTo,
-    windowStartMonth,
-    windowEndMonth,
     categories,
   ]);
 
@@ -1364,49 +1333,22 @@ export const TransactionsPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Pagination & Month Range Navigation (Current Month..Next Month + Prev/Next + Load More) */}
+      {/* Pagination: Load More only */}
       {(() => {
         if (showWaMode) return null;
         const totalRows = showNestedTx ? nestedTreeRows.length : levelTransactions.length;
         const shownCount = Math.min(visibleLimit, totalRows);
         const remaining = Math.max(0, totalRows - shownCount);
+        if (remaining <= 0) return null;
         return (
-          <div className="bg-white border border-[#E5E5E5] p-3 flex flex-col sm:flex-row items-center justify-between gap-2 font-mono-tech text-xs text-[#737373]">
-            <div className="flex flex-wrap items-center gap-2">
-              {!dateFrom && !dateTo && (
-                <button
-                  type="button"
-                  onClick={() => setWindowStartMonth((m) => addMonths(m, -1))}
-                  className="px-2.5 py-1.5 border border-[#E5E5E5] bg-[#FAFAFA] text-[#0A0A0A] hover:border-[#0A0A0A] uppercase cursor-pointer"
-                >
-                  ← Bulan Lalu{prevHiddenCount > 0 ? ` (${prevHiddenCount})` : ''}
-                </button>
-              )}
-              <span>
-                {!dateFrom && !dateTo
-                  ? `${formatMonthLabel(windowStartMonth)} – ${formatMonthLabel(windowEndMonth)} • `
-                  : ''}
-                {shownCount} / {totalRows} tx
-              </span>
-              {!dateFrom && !dateTo && (
-                <button
-                  type="button"
-                  onClick={() => setWindowEndMonth((m) => addMonths(m, 1))}
-                  className="px-2.5 py-1.5 border border-[#E5E5E5] bg-[#FAFAFA] text-[#0A0A0A] hover:border-[#0A0A0A] uppercase cursor-pointer"
-                >
-                  Bulan Berikutnya →{nextHiddenCount > 0 ? ` (${nextHiddenCount})` : ''}
-                </button>
-              )}
-            </div>
-            {remaining > 0 && (
-              <button
-                type="button"
-                onClick={() => setVisibleLimit((v) => v + PAGE_SIZE)}
-                className="w-full sm:w-auto px-4 py-1.5 border border-[#0A0A0A] bg-white text-[#0A0A0A] hover:bg-[#0A0A0A] hover:text-white transition-colors uppercase cursor-pointer"
-              >
-                Load More (+{Math.min(PAGE_SIZE, remaining)})
-              </button>
-            )}
+          <div className="pt-1 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setVisibleLimit((v) => v + PAGE_SIZE)}
+              className="w-full sm:w-auto px-5 py-2 border border-[#0A0A0A] bg-white text-[#0A0A0A] hover:bg-[#0A0A0A] hover:text-white transition-colors font-mono-tech text-xs uppercase cursor-pointer"
+            >
+              Load More (+{Math.min(PAGE_SIZE, remaining)})
+            </button>
           </div>
         );
       })()}
@@ -1609,36 +1551,17 @@ export const TransactionsPanel: React.FC<Props> = ({
                 </>
               )}
 
-              {/* Time input governed by level's Checklist Mode */}
-              <div className="p-3.5 border border-[#E5E5E5] bg-[#FAFAFA] space-y-2">
-                <div className="font-mono-tech text-[10px] uppercase text-[#737373]">
-                  Checklist Mode Level Ini: <strong>{isChecklistMode ? 'ON' : 'OFF'}</strong>
-                </div>
-                {isChecklistMode ? (
-                  <div>
-                    <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
-                      Bulan Transaksi (Tanggal otomatis muncul saat dicentang)
-                    </label>
-                    <input
-                      type="month"
-                      value={month}
-                      onChange={(e) => setMonth(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-[#E5E5E5] bg-white font-mono-tech"
-                    />
-                  </div>
-                ) : (
-                  <div>
-                    <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
-                      Tanggal Transaksi
-                    </label>
-                    <input
-                      type="date"
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-[#E5E5E5] bg-white font-mono-tech"
-                    />
-                  </div>
-                )}
+              {/* Month input (checklist mode is always ON, starts as draft) */}
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                  Bulan Transaksi (Default Draft, centang untuk Done)
+                </label>
+                <input
+                  type="month"
+                  value={month}
+                  onChange={(e) => setMonth(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-[#E5E5E5] bg-white font-mono-tech"
+                />
               </div>
 
               <button

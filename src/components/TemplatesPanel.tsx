@@ -22,7 +22,7 @@ function emptyDraft(): DraftItem {
     type: 'out',
     amount: '',
     categoryId: '',
-    checklistEnabled: false,
+    checklistEnabled: true,
     children: [],
   };
 }
@@ -145,6 +145,12 @@ export const TemplatesPanel: React.FC<Props> = ({
     walk(items);
     return { count, net };
   };
+
+  const computeTotalNet = (items: Array<{ type: TransactionType; amount: number | string }>) =>
+    items.reduce((sum, it) => {
+      const amt = Number(it.amount || 0);
+      return sum + (it.type === 'in' ? amt : -amt);
+    }, 0);
 
   const openCreate = () => {
     setEditingTpl(null);
@@ -304,20 +310,7 @@ export const TemplatesPanel: React.FC<Props> = ({
           }
           placeholder="Cari kategori..."
         />
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="flex items-center gap-2 text-xs text-[#737373] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={it.checklistEnabled}
-              onChange={(e) =>
-                setItems((p) =>
-                  updateItemById(p, it.id, (x) => ({ ...x, checklistEnabled: e.target.checked }))
-                )
-              }
-              className="accent-[#0A0A0A]"
-            />
-            <span>Checklist Mode</span>
-          </label>
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <div className="flex items-center gap-2">
             {allowAddSub && (
               <button
@@ -406,6 +399,22 @@ export const TemplatesPanel: React.FC<Props> = ({
                 <div className="mt-3 space-y-1.5 border-t border-[#E5E5E5] pt-3">
                   {renderPreviewItems(tpl.items)}
                 </div>
+                {(() => {
+                  const tplTotal = computeTotalNet(tpl.items);
+                  return (
+                    <div className="mt-3 pt-2.5 border-t border-[#F0F0F0] flex items-center justify-between font-mono-tech text-xs">
+                      <span className="text-[#737373] uppercase">Total Transaksi</span>
+                      <span
+                        className={`font-semibold ${
+                          tplTotal >= 0 ? 'text-emerald-700' : 'text-[#0A0A0A]'
+                        }`}
+                      >
+                        {tplTotal >= 0 ? '+' : '-'}
+                        {formatIDR(Math.abs(tplTotal))}
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
 
               <button
@@ -473,6 +482,23 @@ export const TemplatesPanel: React.FC<Props> = ({
                     + Item
                   </button>
                 </div>
+
+                {(() => {
+                  const totalNet = computeTotalNet(draftItems);
+                  return (
+                    <div className="border border-[#E5E5E5] bg-[#FAFAFA] px-3 py-2 flex items-center justify-between text-xs font-mono-tech">
+                      <span className="text-[#737373] uppercase">Total Transaksi Template</span>
+                      <span
+                        className={`font-semibold ${
+                          totalNet >= 0 ? 'text-emerald-700' : 'text-[#0A0A0A]'
+                        }`}
+                      >
+                        {totalNet >= 0 ? '+' : '-'}
+                        {formatIDR(Math.abs(totalNet))}
+                      </span>
+                    </div>
+                  );
+                })()}
 
                 {(() => {
                   const sel = computeSelectedDraftSummary(draftItems);
@@ -553,7 +579,8 @@ export const TemplatesPanel: React.FC<Props> = ({
                   value={targetParentId}
                   onChange={(val) => setTargetParentId(val)}
                   emptyOptionLabel="/ Root (Top-Level Transaksi)"
-                  placeholder="Cari atau pilih folder..."
+                  placeholder="Ketik nama folder level untuk mencari..."
+                  searchOnlyAfterType={true}
                   options={accountTxs.map((tx) => ({
                     value: tx.id,
                     label: `/ ${getPathLabel(tx)}`,
@@ -565,6 +592,22 @@ export const TemplatesPanel: React.FC<Props> = ({
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373]">
                   3. Sesuaikan Item & Sub-Transaksi Sebelum Apply
                 </label>
+                {(() => {
+                  const totalNet = computeTotalNet(applyDrafts);
+                  return (
+                    <div className="border border-[#E5E5E5] bg-[#FAFAFA] px-3 py-2 flex items-center justify-between text-xs font-mono-tech">
+                      <span className="text-[#737373] uppercase">Total Transaksi Template</span>
+                      <span
+                        className={`font-semibold ${
+                          totalNet >= 0 ? 'text-emerald-700' : 'text-[#0A0A0A]'
+                        }`}
+                      >
+                        {totalNet >= 0 ? '+' : '-'}
+                        {formatIDR(Math.abs(totalNet))}
+                      </span>
+                    </div>
+                  );
+                })()}
                 {(() => {
                   const sel = computeSelectedDraftSummary(applyDrafts);
                   if (sel.count === 0) return null;
