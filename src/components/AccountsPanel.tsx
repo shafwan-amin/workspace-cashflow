@@ -27,7 +27,7 @@ interface Props {
     adminFeeAmount: number;
     adminFeeDay: number;
   }) => void;
-  onRenameAccount: (id: string, name: string, bank: string) => void;
+  onRenameAccount: (id: string, name: string, bank: string, initialBalance: number) => void;
   onArchiveAccount: (id: string, archived: boolean) => void;
   onDeleteAccount: (id: string) => void;
   onSelectAccount: (id: string) => void;
@@ -62,6 +62,7 @@ export const AccountsPanel: React.FC<Props> = ({
   const [renamingAcc, setRenamingAcc] = useState<Account | null>(null);
   const [renameName, setRenameName] = useState('');
   const [renameBank, setRenameBank] = useState('');
+  const [renameInitialBalance, setRenameInitialBalance] = useState('0');
 
   const visibleAccounts = accounts.filter((a) => {
     if (a.archived !== showArchived) return false;
@@ -94,7 +95,12 @@ export const AccountsPanel: React.FC<Props> = ({
   const handleRenameSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!renamingAcc || !renameName.trim()) return;
-    onRenameAccount(renamingAcc.id, renameName.trim(), renameBank.trim() || renamingAcc.bank);
+    onRenameAccount(
+      renamingAcc.id,
+      renameName.trim(),
+      renameBank.trim() || renamingAcc.bank,
+      Number(renameInitialBalance) || 0
+    );
     setRenamingAcc(null);
   };
 
@@ -190,11 +196,26 @@ export const AccountsPanel: React.FC<Props> = ({
                     {!acc.archived && (
                       <button
                         onClick={() => {
+                          const saldoAwalTx = transactions.find(
+                            (t) =>
+                              t.accountId === acc.id &&
+                              t.parentId === null &&
+                              !t.archived &&
+                              t.title === 'Saldo Awal'
+                          );
+                          const currentInit =
+                            acc.initialBalance +
+                            (saldoAwalTx
+                              ? saldoAwalTx.type === 'in'
+                                ? saldoAwalTx.amount
+                                : -saldoAwalTx.amount
+                              : 0);
                           setRenamingAcc(acc);
                           setRenameName(acc.name);
                           setRenameBank(acc.bank);
+                          setRenameInitialBalance(String(currentInit));
                         }}
-                        title="Rename Rekening"
+                        title="Edit Rekening & Saldo Awal"
                         className="p-2 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
                       >
                         <Pencil className="w-4 h-4" />
@@ -266,7 +287,7 @@ export const AccountsPanel: React.FC<Props> = ({
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-md">
             <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
-              <h3 className="text-base font-medium">Rename Rekening</h3>
+              <h3 className="text-base font-medium">Edit Rekening</h3>
               <button onClick={() => setRenamingAcc(null)} className="p-2 hover:bg-neutral-100 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
@@ -291,6 +312,17 @@ export const AccountsPanel: React.FC<Props> = ({
                   value={renameBank}
                   onChange={(e) => setRenameBank(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] focus:border-[#0A0A0A] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                  Saldo Awal (Rp) — Transaksi Pertama
+                </label>
+                <input
+                  type="number"
+                  value={renameInitialBalance}
+                  onChange={(e) => setRenameInitialBalance(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] font-mono-tech focus:border-[#0A0A0A] focus:outline-none"
                 />
               </div>
               <button

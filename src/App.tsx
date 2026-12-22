@@ -446,12 +446,13 @@ export function App() {
     adminFeeDay: number;
   }) => {
     if (!activeWorkspaceId) return;
+    const nowIso = new Date().toISOString();
     const newAcc = {
       id: uid('acc'),
       workspaceId: activeWorkspaceId,
       name: data.name,
       bank: data.bank,
-      initialBalance: data.initialBalance,
+      initialBalance: 0,
       accentColor: data.accentColor,
       adminFee: {
         enabled: data.adminFeeEnabled,
@@ -459,9 +460,32 @@ export function App() {
         dayOfMonth: data.adminFeeDay,
       },
       archived: false,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
-    setState((prev) => ({ ...prev, accounts: [...prev.accounts, newAcc] }));
+    const firstTx: Transaction | null =
+      data.initialBalance !== 0
+        ? {
+            id: uid('tx'),
+            workspaceId: activeWorkspaceId,
+            accountId: newAcc.id,
+            parentId: null,
+            title: 'Saldo Awal',
+            type: data.initialBalance >= 0 ? 'in' : 'out',
+            amount: Math.abs(data.initialBalance),
+            checklistEnabled: true,
+            status: 'done',
+            month: currentMonthISO(),
+            date: todayISO(),
+            archived: false,
+            logs: [{ id: uid('log'), action: 'created (saldo awal)', by: actorName, at: nowIso }],
+            createdAt: nowIso,
+          }
+        : null;
+    setState((prev) => ({
+      ...prev,
+      accounts: [...prev.accounts, newAcc],
+      transactions: firstTx ? [...prev.transactions, firstTx] : prev.transactions,
+    }));
     notify(`Rekening "${data.name}" ditambahkan`);
   };
 
@@ -1108,12 +1132,85 @@ export function App() {
               transactions={wsTransactions}
               showArchived={showArchived}
               onAddAccount={handleAddAccount}
-              onRenameAccount={(id, name, bank) => {
-                setState((p) => ({
-                  ...p,
-                  accounts: p.accounts.map((a) => (a.id === id ? { ...a, name, bank } : a)),
-                }));
-                notify(`Rekening diubah menjadi "${name}"`);
+              onRenameAccount={(id, name, bank, initialBalance) => {
+                const nowIso = new Date().toISOString();
+                setState((p) => {
+                  const targetAcc = p.accounts.find((a) => a.id === id);
+                  const existingSaldoAwal = p.transactions.find(
+                    (t) =>
+                      t.accountId === id &&
+                      t.parentId === null &&
+                      !t.archived &&
+                      t.title === 'Saldo Awal'
+                  );
+
+                  let nextTransactions = p.transactions;
+                  if (existingSaldoAwal) {
+                    if (initialBalance === 0) {
+                      nextTransactions = p.transactions.filter(
+                        (t) => t.id !== existingSaldoAwal.id
+                      );
+                    } else {
+                      nextTransactions = p.transactions.map((t) =>
+                        t.id === existingSaldoAwal.id
+                          ? {
+                              ...t,
+                              type: initialBalance >= 0 ? 'in' : 'out',
+                              amount: Math.abs(initialBalance),
+                              status: 'done',
+                              logs: [
+                                ...t.logs,
+                                {
+                                  id: uid('log'),
+                                  action: 'updated saldo awal',
+                                  by: actorName,
+                                  at: nowIso,
+                                },
+                              ],
+                            }
+                          : t
+                      );
+                    }
+                  } else if (initialBalance !== 0 && targetAcc) {
+                    const accDate = targetAcc.createdAt.slice(0, 10);
+                    const accMonth = targetAcc.createdAt.slice(0, 7);
+                    nextTransactions = [
+                      ...p.transactions,
+                      {
+                        id: uid('tx'),
+                        workspaceId: targetAcc.workspaceId,
+                        accountId: id,
+                        parentId: null,
+                        title: 'Saldo Awal',
+                        type: initialBalance >= 0 ? 'in' : 'out',
+                        amount: Math.abs(initialBalance),
+                        checklistEnabled: true,
+                        status: 'done',
+                        month: accMonth,
+                        date: accDate,
+                        archived: false,
+                        logs: [
+                          {
+                            id: uid('log'),
+                            action: 'created (saldo awal)',
+                            by: actorName,
+                            at: nowIso,
+                          },
+                        ],
+                        createdAt: targetAcc.createdAt,
+                      },
+                    ];
+                  }
+
+                  return {
+                    ...p,
+                    accounts: p.accounts.map((a) =>
+                      a.id === id ? { ...a, name, bank, initialBalance: 0 } : a
+                    ),
+                    transactions: nextTransactions,
+                  };
+                });
+                notify(`Rekening "${name}" diperbarui`);
               }}
               onArchiveAccount={(id, archived) =>
                 setState((p) => ({
