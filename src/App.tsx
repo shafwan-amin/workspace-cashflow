@@ -681,24 +681,81 @@ export function App() {
 
   const handleUpdateTransaction = (
     id: string,
-    patch: { title: string; type: TransactionType; amount: number; categoryId?: string | null; notes?: string }
+    patch: {
+      accountId?: string;
+      title: string;
+      type: TransactionType;
+      amount: number;
+      categoryId?: string | null;
+      notes?: string;
+    }
   ) => {
     const nowIso = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      transactions: prev.transactions.map((t) => {
-        if (t.id !== id) return t;
-        return {
-          ...t,
-          title: patch.title,
-          type: patch.type,
-          categoryId: patch.categoryId ?? null,
-          amount: patch.amount,
-          notes: patch.notes,
-          logs: [...t.logs, { id: uid('log'), action: 'updated', by: actorName, at: nowIso }],
-        };
-      }),
-    }));
+    setState((prev) => {
+      const target = prev.transactions.find((t) => t.id === id);
+      const isAccountChanged = Boolean(
+        target && patch.accountId && patch.accountId !== target.accountId
+      );
+      const descendantIds = new Set<string>();
+      if (isAccountChanged) {
+        const stack = [id];
+        while (stack.length > 0) {
+          const cur = stack.pop()!;
+          for (const t of prev.transactions) {
+            if (t.parentId === cur) {
+              descendantIds.add(t.id);
+              stack.push(t.id);
+            }
+          }
+        }
+      }
+      const nextAccName = isAccountChanged
+        ? prev.accounts.find((a) => a.id === patch.accountId)?.name ?? 'rekening baru'
+        : '';
+
+      return {
+        ...prev,
+        transactions: prev.transactions.map((t) => {
+          if (t.id === id) {
+            return {
+              ...t,
+              accountId: patch.accountId ?? t.accountId,
+              parentId: isAccountChanged ? null : t.parentId,
+              title: patch.title,
+              type: patch.type,
+              categoryId: patch.categoryId ?? null,
+              amount: patch.amount,
+              notes: patch.notes,
+              logs: [
+                ...t.logs,
+                {
+                  id: uid('log'),
+                  action: isAccountChanged ? `moved to ${nextAccName} & updated` : 'updated',
+                  by: actorName,
+                  at: nowIso,
+                },
+              ],
+            };
+          }
+          if (isAccountChanged && descendantIds.has(t.id)) {
+            return {
+              ...t,
+              accountId: patch.accountId!,
+              logs: [
+                ...t.logs,
+                {
+                  id: uid('log'),
+                  action: `moved to ${nextAccName} (with parent)`,
+                  by: actorName,
+                  at: nowIso,
+                },
+              ],
+            };
+          }
+          return t;
+        }),
+      };
+    });
     notify('Transaksi diperbarui');
   };
 

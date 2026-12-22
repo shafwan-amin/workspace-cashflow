@@ -71,7 +71,14 @@ interface Props {
   ) => void;
   onUpdateTransaction: (
     id: string,
-    patch: { title: string; type: TransactionType; amount: number; categoryId?: string | null; notes?: string }
+    patch: {
+      accountId?: string;
+      title: string;
+      type: TransactionType;
+      amount: number;
+      categoryId?: string | null;
+      notes?: string;
+    }
   ) => void;
   onToggleChecklist: (id: string) => void;
   onArchiveTransaction: (id: string, archived: boolean) => void;
@@ -346,6 +353,7 @@ export const TransactionsPanel: React.FC<Props> = ({
 
   // Edit Modal State
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [editAccountId, setEditAccountId] = useState('');
   const [editTitle, setEditTitle] = useState('');
   const [editType, setEditType] = useState<TransactionType>('out');
   const [editCategoryId, setEditCategoryId] = useState<string>('');
@@ -425,6 +433,7 @@ export const TransactionsPanel: React.FC<Props> = ({
 
   const openEdit = (tx: Transaction) => {
     setEditingTx(tx);
+    setEditAccountId(tx.accountId);
     setEditTitle(tx.title);
     setEditType(tx.type);
     setEditCategoryId(tx.categoryId ?? '');
@@ -437,6 +446,7 @@ export const TransactionsPanel: React.FC<Props> = ({
     e.preventDefault();
     if (!editingTx) return;
     onUpdateTransaction(editingTx.id, {
+      accountId: editAccountId || editingTx.accountId,
       title: editTitle.trim() || editingTx.title,
       type: editType,
       categoryId: editCategoryId || null,
@@ -1611,6 +1621,26 @@ export const TransactionsPanel: React.FC<Props> = ({
                 >
                   CASHFLOW IN
                 </button>
+              </div>
+              <div>
+                <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                  Rekening
+                </label>
+                <SearchableSelect
+                  value={editAccountId}
+                  onChange={setEditAccountId}
+                  placeholder="Cari atau pilih rekening..."
+                  options={activeAccounts.map((a) => ({
+                    value: a.id,
+                    label: `${a.name} (${a.bank})`,
+                    color: a.accentColor,
+                  }))}
+                />
+                {editAccountId && editingTx.accountId !== editAccountId && (
+                  <p className="text-[11px] text-amber-700 mt-1">
+                    Transaksi (beserta sub-transaksinya) akan dipindahkan ke rekening ini.
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
