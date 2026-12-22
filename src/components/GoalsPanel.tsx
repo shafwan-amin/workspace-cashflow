@@ -185,6 +185,12 @@ export const GoalsPanel: React.FC<Props> = ({
           {Array.from(accountExpMap.entries()).map(([accId, info]) => {
             const acc = activeAccounts.find((a) => a.id === accId);
             if (!acc) return null;
+            const hasNonMaxGoal = info.accGoals.some(
+              (g) => (g.allocatedAmount ?? 0) < g.targetAmount
+            );
+            if (info.unallocated === 0 || (info.unallocated > 0 && !hasNonMaxGoal)) {
+              return null;
+            }
             const isMinus = info.unallocated < 0;
             const deficit = Math.abs(Math.min(0, info.unallocated));
             const plannedDeduct = info.accGoals.reduce(
