@@ -123,6 +123,7 @@ export const TransactionsPanel: React.FC<Props> = ({
   // Search & Filter states
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | TransactionType>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'done' | 'draft'>('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
@@ -242,6 +243,7 @@ export const TransactionsPanel: React.FC<Props> = ({
     const q = searchQuery.trim().toLowerCase();
     const matchesFilter = (t: Transaction) => {
       if (typeFilter !== 'all' && t.type !== typeFilter) return false;
+      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
       if (q) {
         const catName = t.categoryId
           ? (categories.find((c) => c.id === t.categoryId)?.name ?? '')
@@ -285,6 +287,7 @@ export const TransactionsPanel: React.FC<Props> = ({
     accountActiveTxs,
     searchQuery,
     typeFilter,
+    statusFilter,
     dateFrom,
     dateTo,
     categories,
@@ -300,6 +303,7 @@ export const TransactionsPanel: React.FC<Props> = ({
         if (t.parentId !== currentParentId) return false;
         if (t.archived !== showArchived) return false;
         if (typeFilter !== 'all' && t.type !== typeFilter) return false;
+        if (statusFilter !== 'all' && t.status !== statusFilter) return false;
         if (q) {
           const catName = t.categoryId
             ? (categories.find((c) => c.id === t.categoryId)?.name ?? '')
@@ -328,6 +332,7 @@ export const TransactionsPanel: React.FC<Props> = ({
     currentParentId,
     showArchived,
     typeFilter,
+    statusFilter,
     searchQuery,
     dateFrom,
     dateTo,
@@ -467,7 +472,9 @@ export const TransactionsPanel: React.FC<Props> = ({
   const accountBalance = computeAccountBalance(activeAccount, transactions);
   const currentParentTx = breadcrumbs[breadcrumbs.length - 1] ?? null;
   const subTotalAtLevel = levelTransactions.reduce((s, t) => s + t.amount, 0);
-  const hasActiveFilters = Boolean(searchQuery || typeFilter !== 'all' || dateFrom || dateTo);
+  const hasActiveFilters = Boolean(
+    searchQuery || typeFilter !== 'all' || statusFilter !== 'all' || dateFrom || dateTo
+  );
   const selectedIdList = accountActiveTxs
     .filter((t) => selectedIds[t.id])
     .map((t) => t.id);
@@ -640,63 +647,89 @@ export const TransactionsPanel: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Search & Filter Bar (Click-ready IN/OUT Buttons + Date Range) */}
-      <div className="bg-white border border-[#E5E5E5] p-3 grid grid-cols-1 sm:grid-cols-12 gap-2">
-        <div className="sm:col-span-4 relative">
-          <Search className="w-3.5 h-3.5 text-[#737373] absolute left-3 top-2.5" />
-          <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari transaksi atau kategori..."
-            className="w-full pl-8 pr-3 py-1.5 text-xs sm:text-sm border border-[#E5E5E5] focus:border-[#0A0A0A] focus:outline-none"
-          />
+      {/* Search & Filter Bar (Click-ready IN/OUT & Done/Belum Buttons + Date Range) */}
+      <div className="bg-white border border-[#E5E5E5] p-3 space-y-2">
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+          <div className="sm:col-span-4 relative">
+            <Search className="w-3.5 h-3.5 text-[#737373] absolute left-3 top-2.5" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari transaksi atau kategori..."
+              className="w-full pl-8 pr-3 py-1.5 text-xs sm:text-sm border border-[#E5E5E5] focus:border-[#0A0A0A] focus:outline-none"
+            />
+          </div>
+          <div className="sm:col-span-3 grid grid-cols-3 border border-[#E5E5E5]">
+            {(['all', 'in', 'out'] as const).map((tp) => (
+              <button
+                key={tp}
+                type="button"
+                onClick={() => setTypeFilter(tp)}
+                className={`py-1.5 text-xs font-mono-tech uppercase cursor-pointer transition-colors ${
+                  typeFilter === tp
+                    ? 'bg-[#0A0A0A] text-white'
+                    : 'bg-white text-[#737373] hover:text-[#0A0A0A]'
+                }`}
+              >
+                {tp === 'all' ? 'Semua' : tp}
+              </button>
+            ))}
+          </div>
+          <div className="sm:col-span-5 flex items-center gap-1.5">
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              title="Dari Tanggal"
+              className="flex-1 min-w-0 px-2 py-1.5 text-xs border border-[#E5E5E5] font-mono-tech"
+            />
+            <span className="text-xs text-[#737373]">–</span>
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              title="Sampai Tanggal"
+              className="flex-1 min-w-0 px-2 py-1.5 text-xs border border-[#E5E5E5] font-mono-tech"
+            />
+            {hasActiveFilters && (
+              <button
+                onClick={() => {
+                  setSearchQuery('');
+                  setTypeFilter('all');
+                  setStatusFilter('all');
+                  setDateFrom('');
+                  setDateTo('');
+                }}
+                title="Reset Filter"
+                className="p-1.5 border border-[#E5E5E5] hover:border-[#0A0A0A] text-[#737373] hover:text-[#0A0A0A] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
-        <div className="sm:col-span-3 grid grid-cols-3 border border-[#E5E5E5]">
-          {(['all', 'in', 'out'] as const).map((tp) => (
+
+        <div className="grid grid-cols-3 sm:inline-grid border border-[#E5E5E5]">
+          {(
+            [
+              { key: 'all', label: 'Semua Status' },
+              { key: 'done', label: 'Done' },
+              { key: 'draft', label: 'Belum (Draft)' },
+            ] as const
+          ).map((st) => (
             <button
-              key={tp}
+              key={st.key}
               type="button"
-              onClick={() => setTypeFilter(tp)}
-              className={`py-1.5 text-xs font-mono-tech uppercase cursor-pointer transition-colors ${
-                typeFilter === tp
+              onClick={() => setStatusFilter(st.key)}
+              className={`px-3 py-1.5 text-xs font-mono-tech uppercase cursor-pointer transition-colors ${
+                statusFilter === st.key
                   ? 'bg-[#0A0A0A] text-white'
                   : 'bg-white text-[#737373] hover:text-[#0A0A0A]'
               }`}
             >
-              {tp === 'all' ? 'Semua' : tp}
+              {st.label}
             </button>
           ))}
-        </div>
-        <div className="sm:col-span-5 flex items-center gap-1.5">
-          <input
-            type="date"
-            value={dateFrom}
-            onChange={(e) => setDateFrom(e.target.value)}
-            title="Dari Tanggal"
-            className="flex-1 min-w-0 px-2 py-1.5 text-xs border border-[#E5E5E5] font-mono-tech"
-          />
-          <span className="text-xs text-[#737373]">–</span>
-          <input
-            type="date"
-            value={dateTo}
-            onChange={(e) => setDateTo(e.target.value)}
-            title="Sampai Tanggal"
-            className="flex-1 min-w-0 px-2 py-1.5 text-xs border border-[#E5E5E5] font-mono-tech"
-          />
-          {hasActiveFilters && (
-            <button
-              onClick={() => {
-                setSearchQuery('');
-                setTypeFilter('all');
-                setDateFrom('');
-                setDateTo('');
-              }}
-              title="Reset Filter"
-              className="p-1.5 border border-[#E5E5E5] hover:border-[#0A0A0A] text-[#737373] hover:text-[#0A0A0A] cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
         </div>
       </div>
 
