@@ -11,6 +11,7 @@ import {
   LogOut,
   Layers,
   Palette,
+  RefreshCw,
 } from 'lucide-react';
 import { AppState, BillItem, Category, TemplateItem, Transaction, TransactionType, User } from './types';
 import { SEED_STATE } from './store/seed';
@@ -69,6 +70,8 @@ export function App() {
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [previewThemeId, setPreviewThemeId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
   const syncReadyRef = useRef(false);
   const skipNextPushRef = useRef(false);
 
@@ -103,10 +106,11 @@ export function App() {
     }
   }, [state]);
 
-  // Pull shared state from Cloudflare D1 on login & window focus
+  // Pull shared state from Cloudflare D1 on login & manual refresh
   useEffect(() => {
     if (!authToken || !state.currentUser) {
       syncReadyRef.current = false;
+      setRefreshing(false);
       return;
     }
 
@@ -191,19 +195,16 @@ export function App() {
         syncReadyRef.current = true;
       } catch {
         syncReadyRef.current = true;
+      } finally {
+        if (!cancelled) setRefreshing(false);
       }
     };
 
     pullFromCloud();
-    const onFocus = () => {
-      pullFromCloud();
-    };
-    window.addEventListener('focus', onFocus);
     return () => {
       cancelled = true;
-      window.removeEventListener('focus', onFocus);
     };
-  }, [authToken, state.currentUser?.email]);
+  }, [authToken, state.currentUser?.email, refreshTick]);
 
   // Push local changes to Cloudflare D1 so MCP (ChatGPT/Gemini) sees them immediately
   useEffect(() => {
@@ -1054,6 +1055,20 @@ export function App() {
 
           {/* Right Utilities */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => {
+                setRefreshing(true);
+                setRefreshTick((t) => t + 1);
+                notify('Menyinkronkan data...');
+              }}
+              title="Refresh & Sync Data"
+              aria-label="Refresh & Sync Data"
+              className="p-1.5 border border-[#E5E5E5] bg-white text-[#737373] hover:text-[#0A0A0A] disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
             <button
               onClick={() => {
                 setPreviewThemeId(savedThemeId);
