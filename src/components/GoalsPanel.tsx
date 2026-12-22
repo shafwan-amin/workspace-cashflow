@@ -17,6 +17,7 @@ import {
 import { Account, Goal, Transaction } from '../types';
 import { SearchableSelect } from './SearchableSelect';
 import { BankLogo } from './BankIconPicker';
+import { NominalInput } from './NominalInput';
 import {
   computeAccountBalance,
   computeGoalMilestones,
@@ -266,13 +267,10 @@ export const GoalsPanel: React.FC<Props> = ({
                                   Saat ini: {formatIDR(maxDeduct)}
                                 </div>
                               </div>
-                              <input
-                                type="number"
-                                min={0}
-                                max={maxDeduct}
+                              <NominalInput
                                 value={deductInputs[g.id] ?? ''}
-                                onChange={(e) =>
-                                  setDeductInputs((p) => ({ ...p, [g.id]: e.target.value }))
+                                onChange={(val) =>
+                                  setDeductInputs((p) => ({ ...p, [g.id]: val }))
                                 }
                                 placeholder="Kurangi Rp"
                                 className="w-28 px-2 py-1 text-xs border border-[#E5E5E5] font-mono-tech bg-white"
@@ -481,13 +479,10 @@ export const GoalsPanel: React.FC<Props> = ({
                         )}
                         {remainingToTarget > 0 && unallocated > 0 && (
                           <div className="flex items-center gap-1">
-                            <input
-                              type="number"
-                              min={1}
-                              max={Math.min(remainingToTarget, unallocated)}
+                            <NominalInput
                               value={customExp[goal.id] ?? ''}
-                              onChange={(e) =>
-                                setCustomExp((p) => ({ ...p, [goal.id]: e.target.value }))
+                              onChange={(val) =>
+                                setCustomExp((p) => ({ ...p, [goal.id]: val }))
                               }
                               placeholder={`Max ${formatCompactIDR(Math.min(remainingToTarget, unallocated))}`}
                               className="w-32 px-2.5 py-1.5 text-xs border border-[#E5E5E5] bg-white font-mono-tech"
@@ -543,14 +538,11 @@ export const GoalsPanel: React.FC<Props> = ({
                         }}
                         className="pt-2 border-t border-[#E5E5E5] flex flex-wrap items-center gap-2"
                       >
-                        <input
+                        <NominalInput
                           required
-                          type="number"
-                          min={1}
-                          max={allocated}
                           value={downgradeAmount[goal.id] ?? ''}
-                          onChange={(e) =>
-                            setDowngradeAmount((p) => ({ ...p, [goal.id]: e.target.value }))
+                          onChange={(val) =>
+                            setDowngradeAmount((p) => ({ ...p, [goal.id]: val }))
                           }
                           placeholder={`Nominal downgrade (Max ${formatIDR(allocated)})`}
                           className="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs border border-[#E5E5E5] bg-white font-mono-tech"
@@ -710,11 +702,10 @@ export const GoalsPanel: React.FC<Props> = ({
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                   Target Saldo (Rp)
                 </label>
-                <input
+                <NominalInput
                   required
-                  type="number"
                   value={editTarget}
-                  onChange={(e) => setEditTarget(e.target.value)}
+                  onChange={setEditTarget}
                   className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] font-mono-tech"
                 />
               </div>
@@ -722,10 +713,9 @@ export const GoalsPanel: React.FC<Props> = ({
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                   Interval Bulanan Opsional (Rp)
                 </label>
-                <input
-                  type="number"
+                <NominalInput
                   value={editOverride}
-                  onChange={(e) => setEditOverride(e.target.value)}
+                  onChange={setEditOverride}
                   placeholder="Kosongkan untuk auto historis"
                   className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] font-mono-tech"
                 />
@@ -791,12 +781,11 @@ export const GoalsPanel: React.FC<Props> = ({
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                   Target Saldo (Rp)
                 </label>
-                <input
+                <NominalInput
                   required
-                  type="number"
                   value={targetAmount}
-                  onChange={(e) => setTargetAmount(e.target.value)}
-                  placeholder="20000000"
+                  onChange={setTargetAmount}
+                  placeholder="20.000.000"
                   className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] focus:border-[#0A0A0A] focus:outline-none font-mono-tech"
                 />
               </div>
@@ -805,10 +794,9 @@ export const GoalsPanel: React.FC<Props> = ({
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                   Interval Bulanan Opsional (Rp) — Kosongkan untuk Auto Historis
                 </label>
-                <input
-                  type="number"
+                <NominalInput
                   value={monthlyOverride}
-                  onChange={(e) => setMonthlyOverride(e.target.value)}
+                  onChange={setMonthlyOverride}
                   placeholder="Auto dari rata-rata cashflow bulanan"
                   className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] focus:border-[#0A0A0A] focus:outline-none font-mono-tech"
                 />

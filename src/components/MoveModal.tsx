@@ -3,6 +3,7 @@ import { X, ArrowRightLeft } from 'lucide-react';
 import { Account } from '../types';
 import { todayISO } from '../utils/format';
 import { SearchableSelect } from './SearchableSelect';
+import { NominalInput } from './NominalInput';
 
 interface Props {
   open: boolean;
@@ -121,12 +122,11 @@ export const MoveModal: React.FC<Props> = ({ open, onClose, accounts, onMove }) 
               <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                 Nominal (Rp)
               </label>
-              <input
-                type="number"
+              <NominalInput
                 required
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="1000000"
+                onChange={setAmount}
+                placeholder="1.000.000"
                 className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] font-mono-tech"
               />
             </div>

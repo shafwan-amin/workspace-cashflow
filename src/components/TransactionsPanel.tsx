@@ -28,6 +28,7 @@ import { ExportCashflowModal } from './ExportCashflowModal';
 import { SearchableCategorySelect } from './SearchableCategorySelect';
 import { SearchableSelect } from './SearchableSelect';
 import { BankLogo } from './BankIconPicker';
+import { NominalInput } from './NominalInput';
 import { Account, BillGroup, BillItem, Category, Transaction, TransactionType } from '../types';
 import {
   computeAccountBalance,
@@ -1650,12 +1651,11 @@ export const TransactionsPanel: React.FC<Props> = ({
                     <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                       Nominal (Rp)
                     </label>
-                    <input
+                    <NominalInput
                       required
-                      type="number"
                       value={amount}
-                      onChange={(e) => setAmount(e.target.value)}
-                      placeholder="500000"
+                      onChange={setAmount}
+                      placeholder="500.000"
                       className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] font-mono-tech"
                     />
                   </div>
@@ -1789,11 +1789,10 @@ export const TransactionsPanel: React.FC<Props> = ({
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                   Nominal (Rp)
                 </label>
-                <input
+                <NominalInput
                   required
-                  type="number"
                   value={editAmount}
-                  onChange={(e) => setEditAmount(e.target.value)}
+                  onChange={setEditAmount}
                   className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] font-mono-tech"
                 />
               </div>

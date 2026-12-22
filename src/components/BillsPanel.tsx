@@ -15,6 +15,7 @@ import {
 import { Account, BillGroup, BillItem } from '../types';
 import { currentMonthISO, formatIDR, formatMonthLabel, todayISO, uid } from '../utils/format';
 import { SearchableSelect } from './SearchableSelect';
+import { NominalInput } from './NominalInput';
 
 export interface BillItemTarget {
   billGroupId: string;
@@ -819,11 +820,10 @@ export const BillsPanel: React.FC<Props> = ({
                   <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                     Nominal (Rp)
                   </label>
-                  <input
+                  <NominalInput
                     required
-                    type="number"
                     value={editAmount}
-                    onChange={(e) => setEditAmount(e.target.value)}
+                    onChange={setEditAmount}
                     className="w-full px-3.5 py-2 text-sm border border-[#E5E5E5] font-mono-tech"
                   />
                 </div>
@@ -999,13 +999,12 @@ export const BillsPanel: React.FC<Props> = ({
                         placeholder="Nama tagihan"
                         className="col-span-5 px-2.5 py-2 text-sm border border-[#E5E5E5] bg-white"
                       />
-                      <input
+                      <NominalInput
                         required
-                        type="number"
                         value={row.amount}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setItems((prev) =>
-                            prev.map((it, i) => (i === idx ? { ...it, amount: e.target.value } : it))
+                            prev.map((it, i) => (i === idx ? { ...it, amount: val } : it))
                           )
                         }
                         placeholder="Nominal"
@@ -1147,13 +1146,12 @@ export const BillsPanel: React.FC<Props> = ({
                         placeholder="Nama tagihan"
                         className="col-span-5 px-2.5 py-2 text-sm border border-[#E5E5E5] bg-white"
                       />
-                      <input
+                      <NominalInput
                         required
-                        type="number"
                         value={row.amount}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setExtraItems((prev) =>
-                            prev.map((it, i) => (i === idx ? { ...it, amount: e.target.value } : it))
+                            prev.map((it, i) => (i === idx ? { ...it, amount: val } : it))
                           )
                         }
                         placeholder="Nominal"

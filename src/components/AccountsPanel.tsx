@@ -14,6 +14,7 @@ import {
 import { Account, Transaction } from '../types';
 import { computeAccountBalance, formatIDR } from '../utils/format';
 import { BankIconPicker, BankLogo } from './BankIconPicker';
+import { NominalInput } from './NominalInput';
 
 interface Props {
   accounts: Account[];
@@ -329,10 +330,10 @@ export const AccountsPanel: React.FC<Props> = ({
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                   Saldo Awal (Rp) — Transaksi Pertama
                 </label>
-                <input
-                  type="number"
+                <NominalInput
+                  allowNegative
                   value={renameInitialBalance}
-                  onChange={(e) => setRenameInitialBalance(e.target.value)}
+                  onChange={setRenameInitialBalance}
                   className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] font-mono-tech focus:border-[#0A0A0A] focus:outline-none"
                 />
               </div>
@@ -394,10 +395,10 @@ export const AccountsPanel: React.FC<Props> = ({
                   <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                     Saldo Awal (Rp)
                   </label>
-                  <input
-                    type="number"
+                  <NominalInput
+                    allowNegative
                     value={initialBalance}
-                    onChange={(e) => setInitialBalance(e.target.value)}
+                    onChange={setInitialBalance}
                     placeholder="0"
                     className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] focus:border-[#0A0A0A] focus:outline-none font-mono-tech"
                   />
@@ -448,10 +449,9 @@ export const AccountsPanel: React.FC<Props> = ({
                       <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                         Nominal (Rp)
                       </label>
-                      <input
-                        type="number"
+                      <NominalInput
                         value={adminFeeAmount}
-                        onChange={(e) => setAdminFeeAmount(e.target.value)}
+                        onChange={setAdminFeeAmount}
                         className="w-full px-3 py-2 text-sm border border-[#E5E5E5] bg-white font-mono-tech"
                       />
                     </div>

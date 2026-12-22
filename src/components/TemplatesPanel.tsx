@@ -4,6 +4,7 @@ import { Account, Category, TemplateItem, Transaction, TransactionTemplate, Tran
 import { formatIDR, uid } from '../utils/format';
 import { SearchableCategorySelect } from './SearchableCategorySelect';
 import { SearchableSelect } from './SearchableSelect';
+import { NominalInput } from './NominalInput';
 
 interface DraftItem {
   id: string;
@@ -290,12 +291,11 @@ export const TemplatesPanel: React.FC<Props> = ({
             placeholder={depth > 0 ? 'Judul sub-transaksi' : 'Judul transaksi'}
             className="col-span-5 px-2.5 py-2 text-sm border border-[#E5E5E5] bg-white"
           />
-          <input
+          <NominalInput
             required
-            type="number"
             value={it.amount}
-            onChange={(e) =>
-              setItems((p) => updateItemById(p, it.id, (x) => ({ ...x, amount: e.target.value })))
+            onChange={(val) =>
+              setItems((p) => updateItemById(p, it.id, (x) => ({ ...x, amount: val })))
             }
             placeholder="Nominal"
             className="col-span-4 px-2.5 py-2 text-sm border border-[#E5E5E5] bg-white font-mono-tech"
