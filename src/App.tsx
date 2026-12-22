@@ -662,6 +662,42 @@ export function App() {
     notify(`Transaksi "${data.title}" disimpan`);
   };
 
+  const handleAdjustAccountBalance = (
+    accountId: string,
+    targetNominal: number,
+    title?: string
+  ) => {
+    if (!activeWorkspaceId) return;
+    const acc = state.accounts.find((a) => a.id === accountId);
+    if (!acc) return;
+    const currentBal = computeAccountBalance(acc, state.transactions);
+    const delta = targetNominal - currentBal;
+    if (delta === 0) {
+      notify('Saldo sudah sesuai target nominal');
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const tx: Transaction = {
+      id: uid('tx'),
+      workspaceId: activeWorkspaceId,
+      accountId,
+      parentId: null,
+      title: title?.trim() || 'Adjustment Saldo',
+      type: delta > 0 ? 'in' : 'out',
+      amount: Math.abs(delta),
+      notes: `Adjustment saldo dari ${currentBal.toLocaleString('id-ID')} ke ${targetNominal.toLocaleString('id-ID')}`,
+      checklistEnabled: true,
+      status: 'done',
+      month: currentMonthISO(),
+      date: todayISO(),
+      archived: false,
+      logs: [{ id: uid('log'), action: 'created (adjustment)', by: actorName, at: nowIso }],
+      createdAt: nowIso,
+    };
+    setState((prev) => ({ ...prev, transactions: [...prev.transactions, tx] }));
+    notify(`Adjustment ${delta > 0 ? 'IN' : 'OUT'} berhasil dicatat`);
+  };
+
   const handleAddBillTransactions = (
     accountId: string,
     parentId: string | null,
@@ -1267,6 +1303,7 @@ export function App() {
             onToggleLevelChecklist={handleToggleLevelChecklist}
             onQuickCreateCategory={(name, type) => handleAddCategory(name, type)}
             onAddTransaction={handleAddTransaction}
+            onAdjustAccountBalance={handleAdjustAccountBalance}
             onAddBillTransactions={handleAddBillTransactions}
             onUpdateTransaction={handleUpdateTransaction}
             onToggleChecklist={handleToggleChecklist}

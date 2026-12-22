@@ -23,6 +23,7 @@ import {
   Copy,
   Check,
   Download,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { ExportCashflowModal } from './ExportCashflowModal';
 import { SearchableCategorySelect } from './SearchableCategorySelect';
@@ -87,6 +88,7 @@ interface Props {
   onDeleteTransaction: (id: string) => void;
   onBulkArchiveTransactions: (ids: string[], archived: boolean) => void;
   onBulkDeleteTransactions: (ids: string[]) => void;
+  onAdjustAccountBalance: (accountId: string, targetNominal: number, title?: string) => void;
   onOpenMove: () => void;
 }
 
@@ -109,6 +111,7 @@ export const TransactionsPanel: React.FC<Props> = ({
   onDeleteTransaction,
   onBulkArchiveTransactions,
   onBulkDeleteTransactions,
+  onAdjustAccountBalance,
   onOpenMove,
 }) => {
   const activeAccounts = accounts.filter((a) => !a.archived);
@@ -148,6 +151,10 @@ export const TransactionsPanel: React.FC<Props> = ({
   const [waCopied, setWaCopied] = useState(false);
   const [openMenuTxId, setOpenMenuTxId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const [adjustAccountId, setAdjustAccountId] = useState('');
+  const [adjustTarget, setAdjustTarget] = useState('');
+  const [adjustTitle, setAdjustTitle] = useState('Adjustment Saldo');
   const [nestedRootId, setNestedRootId] = useState<string>('');
 
   // Pagination (25 records per page + Load More)
@@ -686,6 +693,25 @@ export const TransactionsPanel: React.FC<Props> = ({
 
           {!showArchived && (
             <>
+              <button
+                type="button"
+                onClick={() => {
+                  const defaultAccId = isAllAccounts
+                    ? activeAccounts[0]?.id ?? ''
+                    : effectiveAccountId ?? activeAccounts[0]?.id ?? '';
+                  const accObj = activeAccounts.find((a) => a.id === defaultAccId);
+                  setAdjustAccountId(defaultAccId);
+                  setAdjustTarget(
+                    accObj ? String(computeAccountBalance(accObj, transactions)) : ''
+                  );
+                  setAdjustTitle('Adjustment Saldo');
+                  setAdjustOpen(true);
+                }}
+                className="px-3 py-2 text-xs font-mono-tech uppercase border border-[#E5E5E5] bg-white text-[#737373] hover:text-[#0A0A0A] hover:border-[#0A0A0A] flex items-center gap-1.5 cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Adjustment</span>
+              </button>
               {activeAccounts.length >= 2 && (
                 <button
                   onClick={onOpenMove}
@@ -1877,6 +1903,121 @@ export const TransactionsPanel: React.FC<Props> = ({
         selectableTxs={levelTransactions}
         initialSelectedIds={selectedIdList}
       />
+
+      {/* Adjustment Saldo Modal */}
+      {adjustOpen && (() => {
+        const adjAcc = activeAccounts.find((a) => a.id === adjustAccountId) ?? activeAccounts[0];
+        const currentBal = adjAcc ? computeAccountBalance(adjAcc, transactions) : 0;
+        const hasTarget = adjustTarget.trim() !== '' && adjustTarget.trim() !== '-';
+        const targetNum = hasTarget ? Number(adjustTarget) : currentBal;
+        const delta = targetNum - currentBal;
+        return (
+          <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-md">
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
+                <div>
+                  <p className="font-mono-tech text-[10px] uppercase tracking-widest text-[#737373]">
+                    BALANCE ADJUSTMENT
+                  </p>
+                  <h3 className="text-base font-medium">Adjustment Saldo Rekening</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAdjustOpen(false)}
+                  className="p-2 hover:bg-neutral-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!adjAcc || !hasTarget || delta === 0) return;
+                  onAdjustAccountBalance(adjAcc.id, targetNum, adjustTitle);
+                  setAdjustOpen(false);
+                }}
+                className="p-5 space-y-4"
+              >
+                <div>
+                  <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                    Rekening
+                  </label>
+                  <SearchableSelect
+                    value={adjAcc?.id ?? ''}
+                    onChange={(val) => {
+                      setAdjustAccountId(val);
+                      const nextAcc = activeAccounts.find((a) => a.id === val);
+                      if (nextAcc) {
+                        setAdjustTarget(String(computeAccountBalance(nextAcc, transactions)));
+                      }
+                    }}
+                    placeholder="Cari atau pilih rekening..."
+                    options={activeAccounts.map((a) => ({
+                      value: a.id,
+                      label: `${a.name} (${a.bank})`,
+                      color: a.accentColor,
+                    }))}
+                  />
+                </div>
+
+                <div className="p-3 border border-[#E5E5E5] bg-[#FAFAFA] flex items-center justify-between font-mono-tech text-xs">
+                  <span className="text-[#737373] uppercase">Saldo Saat Ini (Done)</span>
+                  <span className="font-semibold">{formatIDR(currentBal)}</span>
+                </div>
+
+                <div>
+                  <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                    Target Nominal Saldo (Rp)
+                  </label>
+                  <NominalInput
+                    required
+                    allowNegative
+                    value={adjustTarget}
+                    onChange={setAdjustTarget}
+                    placeholder="Masukkan saldo sebenarnya..."
+                    className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] font-mono-tech"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                    Judul Transaksi Adjustment
+                  </label>
+                  <input
+                    value={adjustTitle}
+                    onChange={(e) => setAdjustTitle(e.target.value)}
+                    placeholder="Adjustment Saldo"
+                    className="w-full px-3.5 py-2 text-sm border border-[#E5E5E5]"
+                  />
+                </div>
+
+                <div className="p-3 border border-[#E5E5E5] bg-[#FAFAFA] font-mono-tech text-xs flex items-center justify-between">
+                  <span className="text-[#737373] uppercase">Selisih (Delta)</span>
+                  {delta === 0 ? (
+                    <span className="text-[#737373]">Rp 0 (Tidak ada perubahan)</span>
+                  ) : (
+                    <span
+                      className={`font-semibold ${
+                        delta > 0 ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {delta > 0 ? `IN +${formatIDR(delta)}` : `OUT -${formatIDR(Math.abs(delta))}`}
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={!adjAcc || !hasTarget || delta === 0}
+                  className="w-full py-3 bg-[#0A0A0A] text-white text-sm font-medium hover:bg-neutral-800 disabled:opacity-40 cursor-pointer"
+                >
+                  Submit Adjustment
+                </button>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
     </section>
   );
 };
