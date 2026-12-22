@@ -53,7 +53,9 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
   try {
     const base64Url = token.split('.')[1];
     if (!base64Url) return null;
-    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const base64Raw = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const pad = base64Raw.length % 4;
+    const base64 = pad ? base64Raw + '='.repeat(4 - pad) : base64Raw;
     const jsonPayload = decodeURIComponent(
       atob(base64)
         .split('')

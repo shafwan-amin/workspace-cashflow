@@ -118,7 +118,10 @@ export function App() {
         });
         if (!res.ok || cancelled) return;
         const remote = (await res.json()) as Partial<AppState>;
-        const remoteWs = remote.workspaces ?? [];
+        const remoteWs = (remote.workspaces ?? []).map((w) => ({
+          ...w,
+          members: Array.isArray(w.members) ? w.members : [],
+        }));
 
         if (remoteWs.length > 0) {
           skipNextPushRef.current = true;
@@ -126,14 +129,14 @@ export function App() {
             if (!prev.currentUser) return prev;
             const email = prev.currentUser.email.toLowerCase();
             // Keep any non-member local workspaces untouched, replace member workspaces with D1 truth
-            const otherWs = prev.workspaces.filter(
-              (w) => !w.members.some((m) => m.email.toLowerCase() === email)
+            const otherWs = (prev.workspaces ?? []).filter(
+              (w) => !(w.members ?? []).some((m) => (m?.email ?? '').toLowerCase() === email)
             );
             const otherWsIds = new Set(otherWs.map((w) => w.id));
             return {
               ...prev,
               latestWorkspaceByEmail: {
-                ...prev.latestWorkspaceByEmail,
+                ...(prev.latestWorkspaceByEmail ?? {}),
                 ...(remote.latestWorkspaceByEmail ?? {}),
               },
               workspaces: [...otherWs, ...remoteWs],
@@ -253,14 +256,14 @@ export function App() {
   const userWorkspaces = useMemo(() => {
     if (!state.currentUser) return [];
     const email = state.currentUser.email.toLowerCase();
-    return state.workspaces.filter((w) =>
-      w.members.some((m) => m.email.toLowerCase() === email)
+    return (state.workspaces ?? []).filter((w) =>
+      (w.members ?? []).some((m) => (m?.email ?? '').toLowerCase() === email)
     );
   }, [state.currentUser, state.workspaces]);
 
   const activeWorkspaceId = useMemo(() => {
     if (!state.currentUser) return null;
-    const latest = state.latestWorkspaceByEmail[state.currentUser.email.toLowerCase()];
+    const latest = (state.latestWorkspaceByEmail ?? {})[state.currentUser.email.toLowerCase()];
     if (latest && userWorkspaces.some((w) => w.id === latest)) return latest;
     return userWorkspaces[0]?.id ?? null;
   }, [state.currentUser, state.latestWorkspaceByEmail, userWorkspaces]);
@@ -942,7 +945,7 @@ export function App() {
   let unpaidItemCount = 0;
   const unpaidBillSlices = wsBillGroups
     .map((g, idx) => {
-      const unpaidItems = g.items.filter((it) => it.status !== 'paid');
+      const unpaidItems = (g.items ?? []).filter((it) => it.status !== 'paid');
       unpaidItemCount += unpaidItems.length;
       const unpaidSum = unpaidItems.reduce((s, it) => s + it.amount, 0);
       return {
