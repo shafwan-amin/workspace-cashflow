@@ -110,12 +110,21 @@ export const TransactionsPanel: React.FC<Props> = ({
   onOpenMove,
 }) => {
   const activeAccounts = accounts.filter((a) => !a.archived);
-  const effectiveAccountId =
-    selectedAccountId && activeAccounts.some((a) => a.id === selectedAccountId)
+  const ALL_ACCOUNTS_ID = '__all__';
+  const isAllAccounts = selectedAccountId === ALL_ACCOUNTS_ID && activeAccounts.length > 0;
+  const effectiveAccountId = isAllAccounts
+    ? ALL_ACCOUNTS_ID
+    : selectedAccountId && activeAccounts.some((a) => a.id === selectedAccountId)
       ? selectedAccountId
       : activeAccounts[0]?.id ?? null;
 
-  const activeAccount = activeAccounts.find((a) => a.id === effectiveAccountId) ?? null;
+  const activeAccount = isAllAccounts
+    ? null
+    : activeAccounts.find((a) => a.id === effectiveAccountId) ?? null;
+  const activeAccountIds = useMemo(
+    () => new Set(activeAccounts.map((a) => a.id)),
+    [activeAccounts]
+  );
 
   // Folder navigation state (null = Root level)
   const [currentParentId, setCurrentParentId] = useState<string | null>(null);
@@ -171,9 +180,11 @@ export const TransactionsPanel: React.FC<Props> = ({
   const accountActiveTxs = useMemo(
     () =>
       transactions.filter(
-        (t) => t.accountId === effectiveAccountId && t.archived === showArchived
+        (t) =>
+          (isAllAccounts ? activeAccountIds.has(t.accountId) : t.accountId === effectiveAccountId) &&
+          t.archived === showArchived
       ),
-    [transactions, effectiveAccountId, showArchived]
+    [transactions, isAllAccounts, activeAccountIds, effectiveAccountId, showArchived]
   );
 
   const getFolderPathLabel = (tx: Transaction): string => {
@@ -299,7 +310,11 @@ export const TransactionsPanel: React.FC<Props> = ({
     const q = searchQuery.trim().toLowerCase();
     return transactions
       .filter((t) => {
-        if (t.accountId !== effectiveAccountId) return false;
+        if (isAllAccounts) {
+          if (!activeAccountIds.has(t.accountId)) return false;
+        } else if (t.accountId !== effectiveAccountId) {
+          return false;
+        }
         if (t.parentId !== currentParentId) return false;
         if (t.archived !== showArchived) return false;
         if (typeFilter !== 'all' && t.type !== typeFilter) return false;
@@ -328,6 +343,8 @@ export const TransactionsPanel: React.FC<Props> = ({
       });
   }, [
     transactions,
+    isAllAccounts,
+    activeAccountIds,
     effectiveAccountId,
     currentParentId,
     showArchived,
@@ -341,6 +358,7 @@ export const TransactionsPanel: React.FC<Props> = ({
 
   // Add Modal State
   const [addOpen, setAddOpen] = useState(false);
+  const [addAccountId, setAddAccountId] = useState('');
   const [txType, setTxType] = useState<TransactionType>('out');
   const [outMode, setOutMode] = useState<'regular' | 'bill'>('regular');
   const [categoryId, setCategoryId] = useState<string>('');
@@ -375,6 +393,9 @@ export const TransactionsPanel: React.FC<Props> = ({
   );
 
   const openAddModal = () => {
+    setAddAccountId(
+      isAllAccounts ? activeAccounts[0]?.id ?? '' : effectiveAccountId ?? activeAccounts[0]?.id ?? ''
+    );
     setTxType('out');
     setOutMode('regular');
     setCategoryId('');
@@ -401,14 +422,17 @@ export const TransactionsPanel: React.FC<Props> = ({
 
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!effectiveAccountId) return;
+    const targetAccId = currentParentTx
+      ? currentParentTx.accountId
+      : addAccountId || (isAllAccounts ? activeAccounts[0]?.id : effectiveAccountId);
+    if (!targetAccId) return;
 
     if (txType === 'out' && outMode === 'bill') {
       if (!selectedBillGroup) return;
       const chosen = selectedBillGroup.items.filter((it) => checkedBillIds[it.id]);
       if (chosen.length === 0) return;
       onAddBillTransactions(
-        effectiveAccountId,
+        targetAccId,
         currentParentId,
         selectedBillGroup.id,
         chosen,
@@ -422,7 +446,7 @@ export const TransactionsPanel: React.FC<Props> = ({
 
     if (!title.trim() || !Number(amount)) return;
     onAddTransaction({
-      accountId: effectiveAccountId,
+      accountId: targetAccId,
       parentId: currentParentId,
       categoryId: categoryId || null,
       title: title.trim(),
@@ -461,7 +485,7 @@ export const TransactionsPanel: React.FC<Props> = ({
     setEditingTx(null);
   };
 
-  if (!activeAccount) {
+  if (!isAllAccounts && !activeAccount) {
     return (
       <div className="border border-dashed border-[#D4D4D4] bg-white p-8 text-center text-sm text-[#737373]">
         Tambahkan rekening terlebih dahulu untuk mulai mencatat cashflow.
@@ -469,7 +493,13 @@ export const TransactionsPanel: React.FC<Props> = ({
     );
   }
 
-  const accountBalance = computeAccountBalance(activeAccount, transactions);
+  const totalAllBalance = activeAccounts.reduce(
+    (s, a) => s + computeAccountBalance(a, transactions),
+    0
+  );
+  const accountBalance = isAllAccounts
+    ? totalAllBalance
+    : computeAccountBalance(activeAccount!, transactions);
   const currentParentTx = breadcrumbs[breadcrumbs.length - 1] ?? null;
   const subTotalAtLevel = levelTransactions.reduce((s, t) => s + t.amount, 0);
   const hasActiveFilters = Boolean(
@@ -533,8 +563,23 @@ export const TransactionsPanel: React.FC<Props> = ({
     <section className="space-y-3.5">
       {/* Mobile-first Horizontal Account Selector */}
       <div className="flex gap-2 overflow-x-auto pb-1">
+        {activeAccounts.length > 0 && (
+          <button
+            onClick={() => handlePickAccount(ALL_ACCOUNTS_ID)}
+            className={`shrink-0 px-3.5 py-2 border text-left transition-colors cursor-pointer ${
+              isAllAccounts
+                ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white'
+                : 'border-[#E5E5E5] bg-white hover:border-[#0A0A0A]'
+            }`}
+          >
+            <div className="text-xs font-medium">Semua Rekening</div>
+            <div className="font-mono-tech text-[10px] opacity-75">
+              {formatIDR(totalAllBalance)}
+            </div>
+          </button>
+        )}
         {activeAccounts.map((acc) => {
-          const isSelected = acc.id === activeAccount.id;
+          const isSelected = !isAllAccounts && acc.id === activeAccount?.id;
           return (
             <button
               key={acc.id}
@@ -558,10 +603,13 @@ export const TransactionsPanel: React.FC<Props> = ({
       <div className="bg-white border border-[#E5E5E5] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <p className="font-mono-tech text-[10px] uppercase tracking-[0.15em] text-[#737373]">
-            {activeAccount.bank} // {showArchived ? 'ARSIP' : 'AKTIF'}
+            {isAllAccounts ? 'SEMUA REKENING' : activeAccount!.bank} //{' '}
+            {showArchived ? 'ARSIP' : 'AKTIF'}
           </p>
           <div className="flex flex-wrap items-baseline gap-2 mt-0.5">
-            <h2 className="text-lg font-medium">{activeAccount.name}</h2>
+            <h2 className="text-lg font-medium">
+              {isAllAccounts ? 'Semua Rekening' : activeAccount!.name}
+            </h2>
             <span className="font-mono-tech text-base font-semibold">
               {formatIDR(accountBalance)}
             </span>
@@ -1005,6 +1053,11 @@ export const TransactionsPanel: React.FC<Props> = ({
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-tech text-[11px] text-[#737373]">
                         <span>{monthText}</span>
+                        {isAllAccounts && (
+                          <span>
+                            • {accounts.find((a) => a.id === tx.accountId)?.name ?? 'Rekening'}
+                          </span>
+                        )}
                         <button
                           onClick={() => {
                             setShowNestedTx(false);
@@ -1227,6 +1280,11 @@ export const TransactionsPanel: React.FC<Props> = ({
                     {/* Month + Sub-Folder link inline */}
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-tech text-[11px] text-[#737373]">
                       <span>{monthText}</span>
+                      {isAllAccounts && (
+                        <span>
+                          • {accounts.find((a) => a.id === tx.accountId)?.name ?? 'Rekening'}
+                        </span>
+                      )}
                       <button
                         onClick={() => setCurrentParentId(tx.id)}
                         className="inline-flex items-center gap-1 text-[#0A0A0A] hover:underline cursor-pointer"
@@ -1412,6 +1470,23 @@ export const TransactionsPanel: React.FC<Props> = ({
             </div>
 
             <form onSubmit={handleAddSubmit} className="p-5 space-y-4">
+              {!currentParentTx && (
+                <div>
+                  <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                    Rekening
+                  </label>
+                  <SearchableSelect
+                    value={addAccountId || activeAccounts[0]?.id || ''}
+                    onChange={setAddAccountId}
+                    placeholder="Cari atau pilih rekening..."
+                    options={activeAccounts.map((a) => ({
+                      value: a.id,
+                      label: `${a.name} (${a.bank})`,
+                      color: a.accentColor,
+                    }))}
+                  />
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
