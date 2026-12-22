@@ -83,6 +83,26 @@ export const GoalsPanel: React.FC<Props> = ({
   const [burstMilestones, setBurstMilestones] = useState<Record<string, number[]>>({});
   // Minus-deficit deduction inputs per goal
   const [deductInputs, setDeductInputs] = useState<Record<string, string>>({});
+  const [dismissedStepbacks, setDismissedStepbacks] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem('halden_dismissed_stepbacks_v1');
+      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const dismissStepback = (key: string) => {
+    setDismissedStepbacks((prev) => {
+      const next = { ...prev, [key]: true };
+      try {
+        localStorage.setItem('halden_dismissed_stepbacks_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   const triggerLevelUpEffect = (
     goal: Goal,
@@ -565,20 +585,35 @@ export const GoalsPanel: React.FC<Props> = ({
                   </div>
                 )}
 
-                {/* Step-back Alert if allocated EXP dropped below previously passed milestone */}
-                {stats.isSteppedBack && stats.nextMilestone && (
-                  <div className="p-3 border border-amber-300 bg-amber-50 text-amber-900 text-xs flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="font-medium">Milestone Mundur Otomatis:</span> EXP alokasi saat ini
-                      berada di bawah milestone yang pernah tercapai (
-                      {formatIDR(goal.highestReachedMilestone)}). Target aktif disesuaikan kembali
-                      ke <strong>LVL {stats.nextMilestone.level}</strong> (
-                      {formatIDR(stats.nextMilestone.targetAmount)}) pada{' '}
-                      <strong>{stats.nextMilestone.monthLabel}</strong>.
+                {/* Step-back Alert if allocated EXP dropped below previously passed milestone (shown once until closed) */}
+                {stats.isSteppedBack &&
+                  stats.nextMilestone &&
+                  !dismissedStepbacks[`${goal.id}:${goal.highestReachedMilestone}`] && (
+                    <div className="p-3 border border-amber-300 bg-amber-50 text-amber-900 text-xs flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-medium">Milestone Mundur Otomatis:</span> EXP alokasi
+                          saat ini berada di bawah milestone yang pernah tercapai (
+                          {formatIDR(goal.highestReachedMilestone)}). Target aktif disesuaikan
+                          kembali ke <strong>LVL {stats.nextMilestone.level}</strong> (
+                          {formatIDR(stats.nextMilestone.targetAmount)}) pada{' '}
+                          <strong>{stats.nextMilestone.monthLabel}</strong>.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          dismissStepback(`${goal.id}:${goal.highestReachedMilestone}`)
+                        }
+                        aria-label="Tutup notifikasi"
+                        title="Tutup"
+                        className="p-1 text-amber-800 hover:text-amber-950 shrink-0 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-                  </div>
-                )}
+                  )}
 
                 {/* Gamified Milestone Track (Mobile horizontal scroll) */}
                 <div>
