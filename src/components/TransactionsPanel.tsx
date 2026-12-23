@@ -163,6 +163,11 @@ export const TransactionsPanel: React.FC<Props> = ({
   const [adjustTarget, setAdjustTarget] = useState('');
   const [adjustTitle, setAdjustTitle] = useState('Adjustment Saldo');
   const [futureOpen, setFutureOpen] = useState(false);
+  const [syncConfirmTarget, setSyncConfirmTarget] = useState<{
+    tx: Transaction;
+    subTotal: number;
+    diff: number;
+  } | null>(null);
   const [nestedRootId, setNestedRootId] = useState<string>('');
 
   // Pagination (25 records per page + Load More)
@@ -1155,6 +1160,22 @@ export const TransactionsPanel: React.FC<Props> = ({
                       {formatIDR(tx.amount)}
                     </div>
                     <div className="hidden sm:flex items-center gap-0.5">
+                      {mismatch && !tx.archived && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSyncConfirmTarget({
+                              tx,
+                              subTotal: mismatch.subTotal,
+                              diff: mismatch.diff,
+                            })
+                          }
+                          title="Sync nominal parent dengan total sub-transaksi"
+                          className="p-1 text-amber-700 hover:text-amber-900 hover:bg-amber-50 cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       <button
                         onClick={() => setLogTx(tx)}
                         title="Activity Log"
@@ -1212,6 +1233,23 @@ export const TransactionsPanel: React.FC<Props> = ({
                       </button>
                       {openMenuTxId === tx.id && (
                         <div className="absolute right-0 top-full mt-1 z-30 w-36 bg-white border border-[#E5E5E5] shadow-lg py-1 text-left text-xs">
+                          {mismatch && !tx.archived && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuTxId(null);
+                                setSyncConfirmTarget({
+                                  tx,
+                                  subTotal: mismatch.subTotal,
+                                  diff: mismatch.diff,
+                                });
+                              }}
+                              className="w-full px-3 py-2 flex items-center gap-2 text-amber-700 hover:bg-amber-50 cursor-pointer"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              <span>Sync Sub-TX</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -1388,6 +1426,22 @@ export const TransactionsPanel: React.FC<Props> = ({
                   </div>
 
                   <div className="hidden sm:flex items-center gap-0.5">
+                    {mismatch && !tx.archived && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSyncConfirmTarget({
+                            tx,
+                            subTotal: mismatch.subTotal,
+                            diff: mismatch.diff,
+                          })
+                        }
+                        title="Sync nominal parent dengan total sub-transaksi"
+                        className="p-1 text-amber-700 hover:text-amber-900 hover:bg-amber-50 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <button
                       onClick={() => setLogTx(tx)}
                       title="Activity Log"
@@ -1446,6 +1500,23 @@ export const TransactionsPanel: React.FC<Props> = ({
                     </button>
                     {openMenuTxId === tx.id && (
                       <div className="absolute right-0 top-full mt-1 z-30 w-36 bg-white border border-[#E5E5E5] shadow-lg py-1 text-left text-xs">
+                        {mismatch && !tx.archived && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuTxId(null);
+                              setSyncConfirmTarget({
+                                tx,
+                                subTotal: mismatch.subTotal,
+                                diff: mismatch.diff,
+                              });
+                            }}
+                            className="w-full px-3 py-2 flex items-center gap-2 text-amber-700 hover:bg-amber-50 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>Sync Sub-TX</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -2054,6 +2125,80 @@ export const TransactionsPanel: React.FC<Props> = ({
           </div>
         );
       })()}
+
+      {/* Sync Parent Nominal to Sub-Transactions Confirmation Modal */}
+      {syncConfirmTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-md">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
+              <h3 className="text-base font-medium flex items-center gap-2">
+                <RefreshCw className="w-4 h-4 text-amber-700" />
+                <span>Konfirmasi Sync Sub-Transaksi</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSyncConfirmTarget(null)}
+                className="p-2 hover:bg-neutral-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-xs text-[#737373]">
+                Nominal transaksi parent <strong>{syncConfirmTarget.tx.title}</strong> akan
+                disesuaikan agar sama dengan total seluruh sub-transaksinya:
+              </p>
+
+              <div className="border border-[#E5E5E5] bg-[#FAFAFA] p-3.5 space-y-2 font-mono-tech text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#737373]">Nominal Saat Ini</span>
+                  <span>{formatIDR(syncConfirmTarget.tx.amount)}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#737373]">Total Sub-Transaksi</span>
+                  <strong className="text-[#0A0A0A]">
+                    {formatIDR(Math.abs(syncConfirmTarget.subTotal))}
+                  </strong>
+                </div>
+                <div className="flex items-center justify-between pt-1.5 border-t border-[#E5E5E5]">
+                  <span className="text-[#737373]">Selisih</span>
+                  <span className="text-amber-700 font-semibold">
+                    {syncConfirmTarget.diff > 0 ? '+' : '-'}
+                    {formatIDR(Math.abs(syncConfirmTarget.diff))}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSyncConfirmTarget(null)}
+                  className="px-4 py-2.5 text-xs font-mono-tech uppercase border border-[#E5E5E5] bg-white hover:border-[#0A0A0A] cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const { tx, subTotal } = syncConfirmTarget;
+                    onUpdateTransaction(tx.id, {
+                      title: tx.title,
+                      type: tx.type,
+                      amount: Math.abs(subTotal),
+                      categoryId: tx.categoryId ?? null,
+                      notes: tx.notes,
+                    });
+                    setSyncConfirmTarget(null);
+                  }}
+                  className="px-4 py-2.5 text-xs font-mono-tech uppercase bg-[#0A0A0A] text-white hover:bg-neutral-800 cursor-pointer"
+                >
+                  Submit Sync
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };
