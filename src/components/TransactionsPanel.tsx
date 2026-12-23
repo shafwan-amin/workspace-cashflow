@@ -24,8 +24,10 @@ import {
   Check,
   Download,
   SlidersHorizontal,
+  TrendingUp,
 } from 'lucide-react';
 import { ExportCashflowModal } from './ExportCashflowModal';
+import { FutureBalanceModal } from './FutureBalanceModal';
 import { SearchableCategorySelect } from './SearchableCategorySelect';
 import { SearchableSelect } from './SearchableSelect';
 import { BankLogo } from './BankIconPicker';
@@ -155,6 +157,7 @@ export const TransactionsPanel: React.FC<Props> = ({
   const [adjustAccountId, setAdjustAccountId] = useState('');
   const [adjustTarget, setAdjustTarget] = useState('');
   const [adjustTitle, setAdjustTitle] = useState('Adjustment Saldo');
+  const [futureOpen, setFutureOpen] = useState(false);
   const [nestedRootId, setNestedRootId] = useState<string>('');
 
   // Pagination (25 records per page + Load More)
@@ -666,6 +669,14 @@ export const TransactionsPanel: React.FC<Props> = ({
           >
             <MessageSquare className="w-3.5 h-3.5" />
             <span>Mode WA</span>
+          </button>
+
+          <button
+            onClick={() => setFutureOpen(true)}
+            className="px-3 py-2 text-xs font-mono-tech uppercase border border-[#E5E5E5] bg-white text-[#737373] hover:text-[#0A0A0A] hover:border-[#0A0A0A] flex items-center gap-1.5 cursor-pointer"
+          >
+            <TrendingUp className="w-3.5 h-3.5" />
+            <span>Preview Future Saldo</span>
           </button>
 
           <button
@@ -1902,6 +1913,14 @@ export const TransactionsPanel: React.FC<Props> = ({
         accountActiveTxs={accountActiveTxs}
         selectableTxs={levelTransactions}
         initialSelectedIds={selectedIdList}
+      />
+
+      <FutureBalanceModal
+        open={futureOpen}
+        onClose={() => setFutureOpen(false)}
+        accounts={accounts}
+        transactions={transactions}
+        initialAccountId={effectiveAccountId ?? ALL_ACCOUNTS_ID}
       />
 
       {/* Adjustment Saldo Modal */}
