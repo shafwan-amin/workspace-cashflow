@@ -1286,6 +1286,19 @@ export function App() {
               }}
               onOpenMove={() => setMoveModalOpen(true)}
               onRunAdminFees={handleRunAdminFees}
+              syncing={refreshing}
+              onSyncBalance={(accId) => {
+                setRefreshing(true);
+                setRefreshTick((t) => t + 1);
+                if (accId) {
+                  const acc = wsAccounts.find((a) => a.id === accId);
+                  if (acc) {
+                    notify(`Menyinkronkan saldo ${acc.name}...`);
+                    return;
+                  }
+                }
+                notify('Menyinkronkan saldo semua rekening...');
+              }}
             />
           </>
         )}
@@ -1311,6 +1324,19 @@ export function App() {
             onDeleteTransaction={handleDeleteTransaction}
             onBulkArchiveTransactions={handleBulkArchiveTransactions}
             onBulkDeleteTransactions={handleBulkDeleteTransactions}
+            syncing={refreshing}
+            onSyncBalance={(accId) => {
+              setRefreshing(true);
+              setRefreshTick((t) => t + 1);
+              if (accId) {
+                const acc = wsAccounts.find((a) => a.id === accId);
+                if (acc) {
+                  notify(`Menyinkronkan saldo ${acc.name}...`);
+                  return;
+                }
+              }
+              notify('Menyinkronkan saldo...');
+            }}
             onOpenMove={() => setMoveModalOpen(true)}
           />
         )}

@@ -25,6 +25,7 @@ import {
   Download,
   SlidersHorizontal,
   TrendingUp,
+  RefreshCw,
 } from 'lucide-react';
 import { ExportCashflowModal } from './ExportCashflowModal';
 import { FutureBalanceModal } from './FutureBalanceModal';
@@ -91,6 +92,8 @@ interface Props {
   onBulkArchiveTransactions: (ids: string[], archived: boolean) => void;
   onBulkDeleteTransactions: (ids: string[]) => void;
   onAdjustAccountBalance: (accountId: string, targetNominal: number, title?: string) => void;
+  syncing?: boolean;
+  onSyncBalance?: (accountId?: string) => void;
   onOpenMove: () => void;
 }
 
@@ -114,6 +117,8 @@ export const TransactionsPanel: React.FC<Props> = ({
   onBulkArchiveTransactions,
   onBulkDeleteTransactions,
   onAdjustAccountBalance,
+  syncing = false,
+  onSyncBalance,
   onOpenMove,
 }) => {
   const activeAccounts = accounts.filter((a) => !a.archived);
@@ -634,6 +639,18 @@ export const TransactionsPanel: React.FC<Props> = ({
               <span className="font-mono-tech text-base font-semibold">
                 {formatIDR(accountBalance)}
               </span>
+              {onSyncBalance && (
+                <button
+                  type="button"
+                  disabled={syncing}
+                  onClick={() => onSyncBalance(isAllAccounts ? undefined : activeAccount?.id)}
+                  title="Refresh / Sync Saldo Rekening"
+                  aria-label="Refresh Saldo Rekening"
+                  className="p-1 text-[#737373] hover:text-[#0A0A0A] disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                </button>
+              )}
             </div>
           </div>
         </div>

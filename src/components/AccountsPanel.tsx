@@ -10,6 +10,7 @@ import {
   Pencil,
   Search,
   X,
+  RefreshCw,
 } from 'lucide-react';
 import { Account, Transaction } from '../types';
 import { computeAccountBalance, formatIDR } from '../utils/format';
@@ -42,6 +43,8 @@ interface Props {
   onSelectAccount: (id: string) => void;
   onOpenMove: () => void;
   onRunAdminFees: () => void;
+  syncing?: boolean;
+  onSyncBalance?: (accountId?: string) => void;
 }
 
 const ACCENT_COLORS = ['#0A0A0A', '#2563EB', '#10B981', '#6366F1', '#D97706', '#E11D48'];
@@ -57,6 +60,8 @@ export const AccountsPanel: React.FC<Props> = ({
   onSelectAccount,
   onOpenMove,
   onRunAdminFees,
+  syncing = false,
+  onSyncBalance,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
@@ -128,6 +133,18 @@ export const AccountsPanel: React.FC<Props> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {!showArchived && onSyncBalance && (
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => onSyncBalance()}
+              title="Refresh / Sync Saldo Semua Rekening"
+              className="flex-1 sm:flex-none px-3 py-2.5 text-xs font-mono-tech uppercase border border-[#E5E5E5] bg-white hover:border-[#0A0A0A] disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              <span>Sync Saldo</span>
+            </button>
+          )}
           {!showArchived && hasAdminFeeAccounts && (
             <button
               onClick={onRunAdminFees}
@@ -204,6 +221,17 @@ export const AccountsPanel: React.FC<Props> = ({
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    {!acc.archived && onSyncBalance && (
+                      <button
+                        type="button"
+                        disabled={syncing}
+                        onClick={() => onSyncBalance(acc.id)}
+                        title="Refresh / Sync Saldo Rekening Ini"
+                        className="p-2 text-[#737373] hover:text-[#0A0A0A] hover:bg-neutral-100 disabled:opacity-50 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+                      </button>
+                    )}
                     {!acc.archived && (
                       <button
                         onClick={() => {
