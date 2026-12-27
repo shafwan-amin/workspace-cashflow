@@ -57,6 +57,7 @@ interface CashflowState {
     billGroupId?: string;
     billItemId?: string;
     isAdminFee?: boolean;
+    pocketAllocations?: Array<{ pocketId: string; amount: number }>;
     archived: boolean;
     logs: Array<{ id: string; action: string; by: string; at: string }>;
     createdAt: string;
@@ -65,9 +66,11 @@ interface CashflowState {
     id: string;
     workspaceId: string;
     accountId: string;
+    pocketId?: string | null;
     title: string;
     targetAmount: number;
     monthlyIncrementOverride?: number;
+    allocatedAmount?: number;
     highestReachedMilestone: number;
     archived: boolean;
     createdAt: string;
@@ -335,13 +338,70 @@ function getAuthorizedWorkspace(
   return userWorkspaces[0] ?? null;
 }
 
+const MAIN_POCKET_ID = '__main__';
+
 function computeBalance(acc: CashflowState['accounts'][number], txs: CashflowState['transactions']) {
-  return txs
-    .filter((t) => t.accountId === acc.id && t.parentId === null && !t.archived)
-    .reduce((sum, tx) => {
-      if (tx.checklistEnabled && tx.status === 'draft') return sum;
-      return tx.type === 'in' ? sum + tx.amount : sum - tx.amount;
-    }, acc.initialBalance);
+  const byParent = new Map<string | null, CashflowState['transactions']>();
+  for (const t of txs) {
+    if (t.accountId !== acc.id || t.archived) continue;
+    const list = byParent.get(t.parentId) ?? [];
+    list.push(t);
+    byParent.set(t.parentId, list);
+  }
+  const sumDone = (parentId: string | null): number => {
+    const children = byParent.get(parentId) ?? [];
+    let total = 0;
+    for (const tx of children) {
+      const isDone = !tx.checklistEnabled || tx.status === 'done';
+      if (isDone) {
+        total += tx.type === 'in' ? tx.amount : -tx.amount;
+      } else {
+        total += sumDone(tx.id);
+      }
+    }
+    return total;
+  };
+  return acc.initialBalance + sumDone(null);
+}
+
+function computePocketBalance(
+  pocketId: string,
+  acc: CashflowState['accounts'][number],
+  txs: CashflowState['transactions'],
+  accountPockets: NonNullable<CashflowState['pockets']> = []
+): number {
+  const byParent = new Map<string | null, CashflowState['transactions']>();
+  for (const t of txs) {
+    if (t.accountId !== acc.id || t.archived) continue;
+    const list = byParent.get(t.parentId) ?? [];
+    list.push(t);
+    byParent.set(t.parentId, list);
+  }
+  const sumPocketDone = (parentId: string | null, targetId: string): number => {
+    const children = byParent.get(parentId) ?? [];
+    let total = 0;
+    for (const tx of children) {
+      const isDone = !tx.checklistEnabled || tx.status === 'done';
+      if (isDone) {
+        const alloc = tx.pocketAllocations?.find((a) => a.pocketId === targetId);
+        if (alloc && alloc.amount > 0) {
+          total += tx.type === 'in' ? alloc.amount : -alloc.amount;
+        }
+      } else {
+        total += sumPocketDone(tx.id, targetId);
+      }
+    }
+    return total;
+  };
+
+  if (pocketId === MAIN_POCKET_ID) {
+    const totalAcc = computeBalance(acc, txs);
+    const customSum = accountPockets
+      .filter((p) => p.accountId === acc.id && !p.archived)
+      .reduce((s, p) => s + sumPocketDone(null, p.id), 0);
+    return totalAcc - customSum;
+  }
+  return sumPocketDone(null, pocketId);
 }
 
 function computeHistoricalMonthlyIncrement(accountId: string, txs: CashflowState['transactions']): number {
@@ -367,9 +427,13 @@ function computeHistoricalMonthlyIncrement(accountId: string, txs: CashflowState
 function computeGoalProgress(
   goal: CashflowState['goals'][number],
   account: CashflowState['accounts'][number],
-  txs: CashflowState['transactions']
+  txs: CashflowState['transactions'],
+  pockets: NonNullable<CashflowState['pockets']> = []
 ) {
-  const currentBalance = computeBalance(account, txs);
+  const accPockets = pockets.filter((p) => p.accountId === account.id && !p.archived);
+  const currentBalance = goal.pocketId
+    ? computePocketBalance(goal.pocketId, account, txs, accPockets)
+    : computeBalance(account, txs);
   const monthlyIncrement =
     goal.monthlyIncrementOverride && goal.monthlyIncrementOverride > 0
       ? goal.monthlyIncrementOverride
@@ -538,6 +602,40 @@ const TOOLS = [
     },
   },
   {
+    name: 'list_pockets',
+    description: 'List pockets on accounts with live balances (includes Pocket Utama __main__ when custom pockets exist)',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspaceId: { type: 'string' },
+        accountId: { type: 'string' },
+        includeArchived: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'create_pocket',
+    description: 'Create a custom pocket inside an account to split money within the account',
+    inputSchema: {
+      type: 'object',
+      required: ['accountId', 'name'],
+      properties: {
+        accountId: { type: 'string' },
+        name: { type: 'string' },
+        color: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'delete_pocket',
+    description: 'Delete a custom pocket from an account (unlinks any goals pointing to it)',
+    inputSchema: {
+      type: 'object',
+      required: ['pocketId'],
+      properties: { pocketId: { type: 'string' } },
+    },
+  },
+  {
     name: 'delete_account',
     description: 'Permanently delete an account along with all its transactions and goals',
     inputSchema: {
@@ -572,7 +670,7 @@ const TOOLS = [
   },
   {
     name: 'create_transaction',
-    description: 'Create IN/OUT transaction (supports unlimited nested parentId and optional checklist)',
+    description: 'Create IN/OUT transaction (supports unlimited nested parentId, optional checklist, and optional pocketAllocations)',
     inputSchema: {
       type: 'object',
       required: ['accountId', 'title', 'type', 'amount'],
@@ -586,12 +684,24 @@ const TOOLS = [
         checklistEnabled: { type: 'boolean' },
         month: { type: 'string' },
         date: { type: ['string', 'null'] },
+        pocketAllocations: {
+          type: 'array',
+          description: 'Optional split across pockets (__main__ or custom pocket IDs); sum must be <= amount',
+          items: {
+            type: 'object',
+            required: ['pocketId', 'amount'],
+            properties: {
+              pocketId: { type: 'string' },
+              amount: { type: 'number' },
+            },
+          },
+        },
       },
     },
   },
   {
     name: 'update_transaction',
-    description: 'Update transaction title, amount, notes, checklistEnabled, month, or date (adds audit log)',
+    description: 'Update transaction title, amount, notes, checklistEnabled, month, date, or pocketAllocations (adds audit log)',
     inputSchema: {
       type: 'object',
       required: ['transactionId'],
@@ -603,6 +713,18 @@ const TOOLS = [
         checklistEnabled: { type: 'boolean' },
         month: { type: 'string' },
         date: { type: ['string', 'null'] },
+        pocketAllocations: {
+          type: 'array',
+          description: 'Optional split across pockets (__main__ or custom pocket IDs); sum must be <= amount',
+          items: {
+            type: 'object',
+            required: ['pocketId', 'amount'],
+            properties: {
+              pocketId: { type: 'string' },
+              amount: { type: 'number' },
+            },
+          },
+        },
       },
     },
   },
@@ -668,12 +790,13 @@ const TOOLS = [
   },
   {
     name: 'create_goal',
-    description: 'Create a goal on an account with automatic dynamic milestones',
+    description: 'Create a goal on an account or specific pocket (__main__ or pocketId) with automatic dynamic milestones',
     inputSchema: {
       type: 'object',
       required: ['accountId', 'title', 'targetAmount'],
       properties: {
         accountId: { type: 'string' },
+        pocketId: { type: ['string', 'null'], description: 'Optional pocketId or __main__ for Pocket Utama; null for whole account' },
         title: { type: 'string' },
         targetAmount: { type: 'number' },
         monthlyIncrementOverride: { type: 'number' },
@@ -682,12 +805,14 @@ const TOOLS = [
   },
   {
     name: 'update_goal',
-    description: 'Update goal title, targetAmount, or monthlyIncrementOverride',
+    description: 'Update goal accountId, pocketId, title, targetAmount, or monthlyIncrementOverride',
     inputSchema: {
       type: 'object',
       required: ['goalId'],
       properties: {
         goalId: { type: 'string' },
+        accountId: { type: 'string' },
+        pocketId: { type: ['string', 'null'] },
         title: { type: 'string' },
         targetAmount: { type: 'number' },
         monthlyIncrementOverride: { type: 'number' },
@@ -985,11 +1110,42 @@ async function executeTool(
     // Accounts
     case 'list_accounts': {
       const includeArchived = Boolean(args.includeArchived);
+      const wsPockets = (db.pockets ?? []).filter((p) => p.workspaceId === ws.id && !p.archived);
       return {
         workspaceId: ws.id,
         accounts: db.accounts
           .filter((a) => a.workspaceId === ws.id && (includeArchived || !a.archived))
-          .map((a) => ({ ...a, currentBalance: computeBalance(a, db.transactions) })),
+          .map((a) => {
+            const accPockets = wsPockets.filter((p) => p.accountId === a.id);
+            return {
+              ...a,
+              currentBalance: computeBalance(a, db.transactions),
+              pockets:
+                accPockets.length > 0
+                  ? [
+                      {
+                        id: MAIN_POCKET_ID,
+                        name: 'Pocket Utama',
+                        currentBalance: computePocketBalance(
+                          MAIN_POCKET_ID,
+                          a,
+                          db.transactions,
+                          accPockets
+                        ),
+                      },
+                      ...accPockets.map((p) => ({
+                        ...p,
+                        currentBalance: computePocketBalance(
+                          p.id,
+                          a,
+                          db.transactions,
+                          accPockets
+                        ),
+                      })),
+                    ]
+                  : [],
+            };
+          }),
       };
     }
     case 'create_account': {
@@ -1134,6 +1290,73 @@ async function executeTool(
           })),
       };
     }
+    case 'list_pockets': {
+      const includeArchived = Boolean(args.includeArchived);
+      const filterAccountId = args.accountId ? String(args.accountId) : null;
+      const targetAccounts = db.accounts.filter(
+        (a) =>
+          a.workspaceId === ws.id &&
+          !a.archived &&
+          (!filterAccountId || a.id === filterAccountId)
+      );
+      const allPockets = (db.pockets ?? []).filter(
+        (p) =>
+          p.workspaceId === ws.id &&
+          (includeArchived || !p.archived) &&
+          (!filterAccountId || p.accountId === filterAccountId)
+      );
+      const result: Array<Record<string, unknown>> = [];
+      for (const acc of targetAccounts) {
+        const accPockets = allPockets.filter((p) => p.accountId === acc.id && !p.archived);
+        if (accPockets.length > 0) {
+          result.push({
+            id: MAIN_POCKET_ID,
+            workspaceId: ws.id,
+            accountId: acc.id,
+            accountName: acc.name,
+            name: 'Pocket Utama',
+            currentBalance: computePocketBalance(MAIN_POCKET_ID, acc, db.transactions, accPockets),
+          });
+        }
+        for (const p of allPockets.filter((pk) => pk.accountId === acc.id)) {
+          result.push({
+            ...p,
+            accountName: acc.name,
+            currentBalance: computePocketBalance(p.id, acc, db.transactions, accPockets),
+          });
+        }
+      }
+      return { workspaceId: ws.id, pockets: result };
+    }
+    case 'create_pocket': {
+      const acc = db.accounts.find((a) => a.id === args.accountId);
+      if (!acc || !authorizedWsIds.has(acc.workspaceId)) {
+        return { error: 'Forbidden: account not found or access denied' };
+      }
+      const pocket = {
+        id: uid('pkt'),
+        workspaceId: acc.workspaceId,
+        accountId: acc.id,
+        name: String(args.name).trim(),
+        color: args.color ? String(args.color) : '#0ea5e9',
+        archived: false,
+        createdAt: now,
+      };
+      if (!db.pockets) db.pockets = [];
+      db.pockets.push(pocket);
+      await saveState(env, db);
+      return { created: pocket };
+    }
+    case 'delete_pocket': {
+      const pocket = (db.pockets ?? []).find((p) => p.id === args.pocketId);
+      if (!pocket || !authorizedWsIds.has(pocket.workspaceId)) {
+        return { error: 'Forbidden: pocket not found or access denied' };
+      }
+      db.pockets = (db.pockets ?? []).filter((p) => p.id !== pocket.id);
+      db.goals = db.goals.map((g) => (g.pocketId === pocket.id ? { ...g, pocketId: null } : g));
+      await saveState(env, db);
+      return { deletedPocketId: pocket.id };
+    }
     case 'create_transaction': {
       const acc = db.accounts.find((a) => a.id === args.accountId);
       if (!acc || !authorizedWsIds.has(acc.workspaceId)) {
@@ -1141,6 +1364,15 @@ async function executeTool(
       }
       const checklistEnabled = Boolean(args.checklistEnabled);
       const txDate = (args.date as string | undefined) || todayISO();
+      const txAmount = Number(args.amount);
+      const rawAllocs = Array.isArray(args.pocketAllocations)
+        ? (args.pocketAllocations as Array<{ pocketId: string; amount: number }>)
+            .map((a) => ({ pocketId: String(a.pocketId), amount: Number(a.amount) || 0 }))
+            .filter((a) => a.amount > 0)
+        : undefined;
+      if (rawAllocs && rawAllocs.reduce((s, a) => s + a.amount, 0) > txAmount) {
+        return { error: 'Total pocketAllocations exceeds transaction amount' };
+      }
       const tx = {
         id: uid('tx'),
         workspaceId: acc.workspaceId,
@@ -1148,8 +1380,9 @@ async function executeTool(
         parentId: (args.parentId as string | null | undefined) ?? null,
         title: String(args.title),
         type: (args.type as 'in' | 'out') || 'out',
-        amount: Number(args.amount),
+        amount: txAmount,
         notes: args.notes ? String(args.notes) : undefined,
+        pocketAllocations: rawAllocs && rawAllocs.length > 0 ? rawAllocs : undefined,
         checklistEnabled,
         status: (checklistEnabled ? 'draft' : 'done') as 'draft' | 'done',
         month: (args.month as string | undefined) || txDate.slice(0, 7),
@@ -1167,8 +1400,20 @@ async function executeTool(
       if (!tx || !authorizedWsIds.has(tx.workspaceId)) {
         return { error: 'Forbidden: transaction not found or access denied' };
       }
+      const nextAmount = args.amount !== undefined ? Number(args.amount) : tx.amount;
+      if (args.pocketAllocations !== undefined) {
+        const rawAllocs = Array.isArray(args.pocketAllocations)
+          ? (args.pocketAllocations as Array<{ pocketId: string; amount: number }>)
+              .map((a) => ({ pocketId: String(a.pocketId), amount: Number(a.amount) || 0 }))
+              .filter((a) => a.amount > 0)
+          : [];
+        if (rawAllocs.reduce((s, a) => s + a.amount, 0) > nextAmount) {
+          return { error: 'Total pocketAllocations exceeds transaction amount' };
+        }
+        tx.pocketAllocations = rawAllocs.length > 0 ? rawAllocs : undefined;
+      }
       if (args.title !== undefined) tx.title = String(args.title);
-      if (args.amount !== undefined) tx.amount = Number(args.amount);
+      if (args.amount !== undefined) tx.amount = nextAmount;
       if (args.notes !== undefined) tx.notes = String(args.notes);
       if (args.month !== undefined) tx.month = String(args.month);
       if (args.date !== undefined) tx.date = args.date as string | null;
@@ -1308,7 +1553,7 @@ async function executeTool(
           .filter((g) => g.workspaceId === ws.id && (includeArchived || !g.archived))
           .map((g) => {
             const acc = db.accounts.find((a) => a.id === g.accountId);
-            return acc ? computeGoalProgress(g, acc, db.transactions) : g;
+            return acc ? computeGoalProgress(g, acc, db.transactions, db.pockets ?? []) : g;
           }),
       };
     }
@@ -1317,28 +1562,46 @@ async function executeTool(
       if (!acc || !authorizedWsIds.has(acc.workspaceId)) {
         return { error: 'Forbidden: account not found or access denied' };
       }
-      const bal = computeBalance(acc, db.transactions);
+      const pocketId = args.pocketId ? String(args.pocketId) : null;
+      const accPockets = (db.pockets ?? []).filter((p) => p.accountId === acc.id && !p.archived);
+      const bal = pocketId
+        ? computePocketBalance(pocketId, acc, db.transactions, accPockets)
+        : computeBalance(acc, db.transactions);
       const goal = {
         id: uid('goal'),
         workspaceId: acc.workspaceId,
         accountId: acc.id,
+        pocketId,
         title: String(args.title),
         targetAmount: Number(args.targetAmount),
         monthlyIncrementOverride: args.monthlyIncrementOverride
           ? Number(args.monthlyIncrementOverride)
           : undefined,
+        allocatedAmount: 0,
         highestReachedMilestone: bal,
         archived: false,
         createdAt: now,
       };
       db.goals.push(goal);
       await saveState(env, db);
-      return { created: computeGoalProgress(goal, acc, db.transactions) };
+      return { created: computeGoalProgress(goal, acc, db.transactions, db.pockets ?? []) };
     }
     case 'update_goal': {
       const goal = db.goals.find((g) => g.id === args.goalId);
       if (!goal || !authorizedWsIds.has(goal.workspaceId)) {
         return { error: 'Forbidden: goal not found or access denied' };
+      }
+      const accountChanged = Boolean(args.accountId && String(args.accountId) !== goal.accountId);
+      const pocketChanged =
+        args.pocketId !== undefined &&
+        ((args.pocketId ? String(args.pocketId) : null) !== (goal.pocketId ?? null));
+      if (args.accountId !== undefined) goal.accountId = String(args.accountId);
+      if (args.pocketId !== undefined) {
+        goal.pocketId = args.pocketId ? String(args.pocketId) : null;
+      }
+      if (accountChanged || pocketChanged) {
+        goal.allocatedAmount = 0;
+        goal.highestReachedMilestone = 0;
       }
       if (args.title !== undefined) goal.title = String(args.title);
       if (args.targetAmount !== undefined) goal.targetAmount = Number(args.targetAmount);
@@ -1347,7 +1610,9 @@ async function executeTool(
       }
       await saveState(env, db);
       const acc = db.accounts.find((a) => a.id === goal.accountId);
-      return { updated: acc ? computeGoalProgress(goal, acc, db.transactions) : goal };
+      return {
+        updated: acc ? computeGoalProgress(goal, acc, db.transactions, db.pockets ?? []) : goal,
+      };
     }
     case 'archive_goal': {
       const goal = db.goals.find((g) => g.id === args.goalId);
