@@ -11,14 +11,21 @@ import {
   Search,
   X,
   RefreshCw,
+  Wallet,
 } from 'lucide-react';
-import { Account, Transaction } from '../types';
-import { computeAccountBalance, formatIDR } from '../utils/format';
+import { Account, Pocket, Transaction } from '../types';
+import {
+  computeAccountBalance,
+  computePocketBalance,
+  formatIDR,
+  MAIN_POCKET_ID,
+} from '../utils/format';
 import { BankIconPicker, BankLogo } from './BankIconPicker';
 import { NominalInput } from './NominalInput';
 
 interface Props {
   accounts: Account[];
+  pockets: Pocket[];
   transactions: Transaction[];
   showArchived: boolean;
   onAddAccount: (data: {
@@ -41,6 +48,8 @@ interface Props {
   onArchiveAccount: (id: string, archived: boolean) => void;
   onDeleteAccount: (id: string) => void;
   onSelectAccount: (id: string) => void;
+  onAddPocket: (accountId: string, name: string, color: string) => void;
+  onDeletePocket: (pocketId: string) => void;
   onOpenMove: () => void;
   onRunAdminFees: () => void;
   syncing?: boolean;
@@ -51,6 +60,7 @@ const ACCENT_COLORS = ['#0A0A0A', '#2563EB', '#10B981', '#6366F1', '#D97706', '#
 
 export const AccountsPanel: React.FC<Props> = ({
   accounts,
+  pockets,
   transactions,
   showArchived,
   onAddAccount,
@@ -58,6 +68,8 @@ export const AccountsPanel: React.FC<Props> = ({
   onArchiveAccount,
   onDeleteAccount,
   onSelectAccount,
+  onAddPocket,
+  onDeletePocket,
   onOpenMove,
   onRunAdminFees,
   syncing = false,
@@ -79,6 +91,11 @@ export const AccountsPanel: React.FC<Props> = ({
   const [renameBank, setRenameBank] = useState('');
   const [renameInitialBalance, setRenameInitialBalance] = useState('0');
   const [renameIconId, setRenameIconId] = useState('');
+
+  // Pocket management modal per account
+  const [pocketModalAcc, setPocketModalAcc] = useState<Account | null>(null);
+  const [newPocketName, setNewPocketName] = useState('');
+  const [newPocketColor, setNewPocketColor] = useState(ACCENT_COLORS[1]);
 
   const visibleAccounts = accounts.filter((a) => {
     if (a.archived !== showArchived) return false;
@@ -200,6 +217,7 @@ export const AccountsPanel: React.FC<Props> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {visibleAccounts.map((acc) => {
             const balance = computeAccountBalance(acc, transactions);
+            const accPockets = pockets.filter((p) => !p.archived && p.accountId === acc.id);
             const txCount = transactions.filter(
               (t) => t.accountId === acc.id && t.parentId === null && !t.archived
             ).length;
@@ -301,6 +319,65 @@ export const AccountsPanel: React.FC<Props> = ({
                       <span>
                         AUTO ADMIN: {formatIDR(acc.adminFee.amount)} / TGL {acc.adminFee.dayOfMonth}
                       </span>
+                    </div>
+                  )}
+
+                  {/* Pockets Breakdown inside Account Card */}
+                  {!acc.archived && (
+                    <div className="mt-3 pt-2.5 border-t border-[#F0F0F0] space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono-tech text-[10px] uppercase text-[#737373] flex items-center gap-1">
+                          <Wallet className="w-3 h-3" />
+                          <span>Pockets ({accPockets.length + 1})</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPocketModalAcc(acc);
+                            setNewPocketName('');
+                          }}
+                          className="font-mono-tech text-[10px] uppercase px-2 py-0.5 border border-[#E5E5E5] hover:border-[#0A0A0A] cursor-pointer"
+                        >
+                          + Kelola Pocket
+                        </button>
+                      </div>
+                      {accPockets.length > 0 && (
+                        <div className="space-y-1 text-xs">
+                          <div className="flex items-center justify-between text-[#525252]">
+                            <span className="flex items-center gap-1.5 truncate">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: acc.accentColor }}
+                              />
+                              <span className="truncate">Pocket Utama ({acc.name})</span>
+                            </span>
+                            <span className="font-mono-tech shrink-0">
+                              {formatIDR(
+                                computePocketBalance(MAIN_POCKET_ID, acc, transactions, accPockets)
+                              )}
+                            </span>
+                          </div>
+                          {accPockets.map((pk) => (
+                            <div
+                              key={pk.id}
+                              className="flex items-center justify-between text-[#525252]"
+                            >
+                              <span className="flex items-center gap-1.5 truncate">
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: pk.color }}
+                                />
+                                <span className="truncate">{pk.name}</span>
+                              </span>
+                              <span className="font-mono-tech shrink-0">
+                                {formatIDR(
+                                  computePocketBalance(pk.id, acc, transactions, accPockets)
+                                )}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -510,6 +587,132 @@ export const AccountsPanel: React.FC<Props> = ({
           </div>
         </div>
       )}
+
+      {/* Manage Pockets Modal */}
+      {pocketModalAcc && (() => {
+        const modalAccPockets = pockets.filter(
+          (p) => !p.archived && p.accountId === pocketModalAcc.id
+        );
+        return (
+          <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="bg-white border-t sm:border border-[#0A0A0A] w-full sm:max-w-md max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#E5E5E5]">
+                <div>
+                  <p className="font-mono-tech text-[10px] uppercase tracking-widest text-[#737373]">
+                    POCKETS // {pocketModalAcc.name}
+                  </p>
+                  <h3 className="text-base font-medium">Kelola Pocket Rekening</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPocketModalAcc(null)}
+                  className="p-2 hover:bg-neutral-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-5 space-y-4">
+                <div className="border border-[#E5E5E5] divide-y divide-[#F0F0F0]">
+                  <div className="px-3 py-2.5 flex items-center justify-between text-xs bg-[#FAFAFA]">
+                    <span className="font-medium">Pocket Utama ({pocketModalAcc.name})</span>
+                    <span className="font-mono-tech">
+                      {formatIDR(
+                        computePocketBalance(
+                          MAIN_POCKET_ID,
+                          pocketModalAcc,
+                          transactions,
+                          modalAccPockets
+                        )
+                      )}
+                    </span>
+                  </div>
+                  {modalAccPockets.map((pk) => (
+                    <div
+                      key={pk.id}
+                      className="px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: pk.color }}
+                        />
+                        <span className="font-medium truncate">{pk.name}</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono-tech">
+                          {formatIDR(
+                            computePocketBalance(
+                              pk.id,
+                              pocketModalAcc,
+                              transactions,
+                              modalAccPockets
+                            )
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (confirm(`Hapus pocket "${pk.name}"?`)) {
+                              onDeletePocket(pk.id);
+                            }
+                          }}
+                          className="p-1 text-[#737373] hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newPocketName.trim()) return;
+                    onAddPocket(pocketModalAcc.id, newPocketName.trim(), newPocketColor);
+                    setNewPocketName('');
+                  }}
+                  className="space-y-3 pt-2 border-t border-[#E5E5E5]"
+                >
+                  <div>
+                    <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                      Nama Pocket Baru
+                    </label>
+                    <input
+                      required
+                      value={newPocketName}
+                      onChange={(e) => setNewPocketName(e.target.value)}
+                      placeholder="mis. Dana Darurat, Belanja Harian, Liburan"
+                      className="w-full px-3 py-2 text-sm border border-[#E5E5E5]"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      {ACCENT_COLORS.map((c) => (
+                        <button
+                          type="button"
+                          key={c}
+                          onClick={() => setNewPocketColor(c)}
+                          className={`w-6 h-6 border-2 cursor-pointer ${
+                            newPocketColor === c ? 'border-[#0A0A0A] scale-105' : 'border-transparent'
+                          }`}
+                          style={{ backgroundColor: c }}
+                        />
+                      ))}
+                    </div>
+                    <button
+                      type="submit"
+                      className="px-4 py-2 bg-[#0A0A0A] text-white text-xs font-mono-tech uppercase hover:bg-neutral-800 cursor-pointer"
+                    >
+                      + Tambah Pocket
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </section>
   );
 };

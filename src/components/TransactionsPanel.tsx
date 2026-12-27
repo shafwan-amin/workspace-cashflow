@@ -32,9 +32,11 @@ import { FutureBalanceModal } from './FutureBalanceModal';
 import { SearchableCategorySelect } from './SearchableCategorySelect';
 import { SearchableSelect } from './SearchableSelect';
 import { BankLogo } from './BankIconPicker';
+import { PocketAllocationPicker } from './PocketAllocationPicker';
 import { NominalInput } from './NominalInput';
-import { Account, BillGroup, BillItem, Category, Transaction, TransactionType } from '../types';
+import { Account, BillGroup, BillItem, Category, Pocket, PocketAllocation, Transaction, TransactionType } from '../types';
 import {
+  MAIN_POCKET_ID,
   computeAccountBalance,
   currentMonthISO,
   formatDateTime,
@@ -48,6 +50,7 @@ interface Props {
   selectedAccountId: string | null;
   onSelectAccount: (id: string) => void;
   transactions: Transaction[];
+  pockets: Pocket[];
   billGroups: BillGroup[];
   categories: Category[];
   showArchived: boolean;
@@ -65,6 +68,7 @@ interface Props {
     checklistEnabled: boolean;
     month: string;
     date: string | null;
+    pocketAllocations?: PocketAllocation[];
   }) => void;
   onAddBillTransactions: (
     accountId: string,
@@ -84,6 +88,7 @@ interface Props {
       amount: number;
       categoryId?: string | null;
       notes?: string;
+      pocketAllocations?: PocketAllocation[];
     }
   ) => void;
   onToggleChecklist: (id: string) => void;
@@ -102,6 +107,7 @@ export const TransactionsPanel: React.FC<Props> = ({
   selectedAccountId,
   onSelectAccount,
   transactions,
+  pockets,
   billGroups,
   categories,
   showArchived,
@@ -388,6 +394,7 @@ export const TransactionsPanel: React.FC<Props> = ({
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [notes, setNotes] = useState('');
+  const [pocketAllocations, setPocketAllocations] = useState<PocketAllocation[]>([]);
   const [month, setMonth] = useState(currentMonthISO());
   const [date, setDate] = useState(todayISO());
 
@@ -405,6 +412,7 @@ export const TransactionsPanel: React.FC<Props> = ({
   const [editQuickCatName, setEditQuickCatName] = useState('');
   const [editAmount, setEditAmount] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [editPocketAllocations, setEditPocketAllocations] = useState<PocketAllocation[]>([]);
 
   // Log Drawer State
   const [logTx, setLogTx] = useState<Transaction | null>(null);
@@ -425,6 +433,7 @@ export const TransactionsPanel: React.FC<Props> = ({
     setTitle('');
     setAmount('');
     setNotes('');
+    setPocketAllocations([]);
     setMonth(currentMonthISO());
     setDate(todayISO());
     setBillSearch('');
@@ -467,17 +476,25 @@ export const TransactionsPanel: React.FC<Props> = ({
     }
 
     if (!title.trim() || !Number(amount)) return;
+    const txAmountNum = Number(amount);
+    const cleanedAllocs = pocketAllocations.filter((a) => (Number(a.amount) || 0) > 0);
+    const totalAlloc = cleanedAllocs.reduce((s, a) => s + a.amount, 0);
+    if (totalAlloc > txAmountNum) {
+      alert('Total alokasi pocket melebihi nominal transaksi!');
+      return;
+    }
     onAddTransaction({
       accountId: targetAccId,
       parentId: currentParentId,
       categoryId: categoryId || null,
       title: title.trim(),
       type: txType,
-      amount: Number(amount),
+      amount: txAmountNum,
       notes: notes.trim() || undefined,
       checklistEnabled: isChecklistMode,
       month: isChecklistMode ? month : date.slice(0, 7),
       date: isChecklistMode ? null : date,
+      pocketAllocations: cleanedAllocs.length > 0 ? cleanedAllocs : undefined,
     });
     setAddOpen(false);
   };
@@ -491,18 +508,27 @@ export const TransactionsPanel: React.FC<Props> = ({
     setEditQuickCatName('');
     setEditAmount(String(tx.amount));
     setEditNotes(tx.notes ?? '');
+    setEditPocketAllocations(tx.pocketAllocations ? [...tx.pocketAllocations] : []);
   };
 
   const handleEditSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingTx) return;
+    const nextAmount = Number(editAmount) || editingTx.amount;
+    const cleanedAllocs = editPocketAllocations.filter((a) => (Number(a.amount) || 0) > 0);
+    const totalAlloc = cleanedAllocs.reduce((s, a) => s + a.amount, 0);
+    if (totalAlloc > nextAmount) {
+      alert('Total alokasi pocket melebihi nominal transaksi!');
+      return;
+    }
     onUpdateTransaction(editingTx.id, {
       accountId: editAccountId || editingTx.accountId,
       title: editTitle.trim() || editingTx.title,
       type: editType,
       categoryId: editCategoryId || null,
-      amount: Number(editAmount) || editingTx.amount,
+      amount: nextAmount,
       notes: editNotes.trim() || undefined,
+      pocketAllocations: cleanedAllocs.length > 0 ? cleanedAllocs : [],
     });
     setEditingTx(null);
   };
@@ -1146,6 +1172,24 @@ export const TransactionsPanel: React.FC<Props> = ({
                           <FolderOpen className="w-3 h-3" />
                           <span>{childCount > 0 ? `Sub (${childCount})` : 'Sub'}</span>
                         </button>
+                        {tx.pocketAllocations && tx.pocketAllocations.length > 0 && (
+                          <span className="inline-flex flex-wrap items-center gap-1">
+                            {tx.pocketAllocations.map((pa) => {
+                              const pName =
+                                pa.pocketId === MAIN_POCKET_ID
+                                  ? 'Utama'
+                                  : pockets.find((p) => p.id === pa.pocketId)?.name ?? 'Pocket';
+                              return (
+                                <span
+                                  key={pa.pocketId}
+                                  className="px-1.5 py-0.5 border border-[#E5E5E5] bg-[#FAFAFA] text-[10px] text-[#0A0A0A]"
+                                >
+                                  {pName}: {formatIDR(pa.amount)}
+                                </span>
+                              );
+                            })}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1410,6 +1454,24 @@ export const TransactionsPanel: React.FC<Props> = ({
                         <FolderOpen className="w-3 h-3" />
                         <span>{childCount > 0 ? `Sub (${childCount})` : 'Sub'}</span>
                       </button>
+                      {tx.pocketAllocations && tx.pocketAllocations.length > 0 && (
+                        <span className="inline-flex flex-wrap items-center gap-1">
+                          {tx.pocketAllocations.map((pa) => {
+                            const pName =
+                              pa.pocketId === MAIN_POCKET_ID
+                                ? 'Utama'
+                                : pockets.find((p) => p.id === pa.pocketId)?.name ?? 'Pocket';
+                            return (
+                              <span
+                                key={pa.pocketId}
+                                className="px-1.5 py-0.5 border border-[#E5E5E5] bg-[#FAFAFA] text-[10px] text-[#0A0A0A]"
+                              >
+                                {pName}: {formatIDR(pa.amount)}
+                              </span>
+                            );
+                          })}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1628,7 +1690,10 @@ export const TransactionsPanel: React.FC<Props> = ({
                   </label>
                   <SearchableSelect
                     value={addAccountId || activeAccounts[0]?.id || ''}
-                    onChange={setAddAccountId}
+                    onChange={(val) => {
+                      setAddAccountId(val);
+                      setPocketAllocations([]);
+                    }}
                     placeholder="Cari atau pilih rekening..."
                     options={activeAccounts.map((a) => ({
                       value: a.id,
@@ -1815,6 +1880,22 @@ export const TransactionsPanel: React.FC<Props> = ({
                       </button>
                     </div>
                   </div>
+                  <PocketAllocationPicker
+                    pockets={pockets}
+                    account={
+                      accounts.find(
+                        (a) =>
+                          a.id ===
+                          (currentParentTx
+                            ? currentParentTx.accountId
+                            : addAccountId || (isAllAccounts ? activeAccounts[0]?.id : effectiveAccountId))
+                      ) ?? null
+                    }
+                    transactions={transactions}
+                    txAmount={Number(amount) || 0}
+                    value={pocketAllocations}
+                    onChange={setPocketAllocations}
+                  />
                 </>
               )}
 
@@ -1885,7 +1966,10 @@ export const TransactionsPanel: React.FC<Props> = ({
                 </label>
                 <SearchableSelect
                   value={editAccountId}
-                  onChange={setEditAccountId}
+                  onChange={(val) => {
+                    setEditAccountId(val);
+                    setEditPocketAllocations([]);
+                  }}
                   placeholder="Cari atau pilih rekening..."
                   options={activeAccounts.map((a) => ({
                     value: a.id,
@@ -1952,6 +2036,14 @@ export const TransactionsPanel: React.FC<Props> = ({
                   </button>
                 </div>
               </div>
+              <PocketAllocationPicker
+                pockets={pockets}
+                account={accounts.find((a) => a.id === (editAccountId || editingTx.accountId)) ?? null}
+                transactions={transactions}
+                txAmount={Number(editAmount) || 0}
+                value={editPocketAllocations}
+                onChange={setEditPocketAllocations}
+              />
               <button
                 type="submit"
                 className="w-full py-3 bg-[#0A0A0A] text-white text-sm font-medium cursor-pointer"

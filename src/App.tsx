@@ -13,12 +13,23 @@ import {
   Palette,
   RefreshCw,
 } from 'lucide-react';
-import { AppState, BillItem, Category, TemplateItem, Transaction, TransactionType, User } from './types';
+import {
+  AppState,
+  BillItem,
+  Category,
+  Pocket,
+  PocketAllocation,
+  TemplateItem,
+  Transaction,
+  TransactionType,
+  User,
+} from './types';
 import { SEED_STATE } from './store/seed';
 import { getThemeById } from './themes';
 import {
   computeAccountBalance,
   computeAccountBalanceAll,
+  computePocketBalance,
   currentMonthISO,
   todayISO,
   uid,
@@ -170,6 +181,12 @@ export function App() {
                     ...remote.categories,
                   ]
                 : (prev.categories ?? []),
+              pockets: remote.pockets
+                ? [
+                    ...(prev.pockets ?? []).filter((pk) => otherWsIds.has(pk.workspaceId)),
+                    ...remote.pockets,
+                  ]
+                : (prev.pockets ?? []),
             };
           });
         } else {
@@ -189,6 +206,7 @@ export function App() {
               templates: state.templates,
               billGroups: state.billGroups,
               categories: state.categories ?? [],
+              pockets: state.pockets ?? [],
             }),
           });
         }
@@ -230,6 +248,7 @@ export function App() {
           templates: state.templates,
           billGroups: state.billGroups,
           categories: state.categories ?? [],
+          pockets: state.pockets ?? [],
         }),
       }).catch(() => {});
     }, 350);
@@ -246,6 +265,7 @@ export function App() {
     state.templates,
     state.billGroups,
     state.categories,
+    state.pockets,
   ]);
 
   const notify = (msg: string) => {
@@ -297,20 +317,38 @@ export function App() {
     [state.categories, activeWorkspaceId]
   );
 
+  const wsPockets = useMemo(
+    () => (state.pockets ?? []).filter((p) => p.workspaceId === activeWorkspaceId),
+    [state.pockets, activeWorkspaceId]
+  );
+
   const hasGoalBadge = useMemo(() => {
     for (const acc of wsAccounts.filter((a) => !a.archived)) {
       const accGoals = wsGoals.filter((g) => !g.archived && g.accountId === acc.id);
       if (accGoals.length === 0) continue;
-      const bal = computeAccountBalance(acc, wsTransactions);
-      const allocated = accGoals.reduce((s, g) => s + (g.allocatedAmount ?? 0), 0);
-      const unallocated = bal - allocated;
-      if (unallocated < 0) return true;
-      if (unallocated > 0 && accGoals.some((g) => (g.allocatedAmount ?? 0) < g.targetAmount)) {
-        return true;
+      const accPockets = wsPockets.filter((p) => p.accountId === acc.id && !p.archived);
+      const pools = new Map<string, typeof accGoals>();
+      for (const g of accGoals) {
+        const key = g.pocketId ?? '__account__';
+        const list = pools.get(key) ?? [];
+        list.push(g);
+        pools.set(key, list);
+      }
+      for (const [poolKey, poolGoals] of pools.entries()) {
+        const bal =
+          poolKey === '__account__'
+            ? computeAccountBalance(acc, wsTransactions)
+            : computePocketBalance(poolKey, acc, wsTransactions, accPockets);
+        const allocated = poolGoals.reduce((s, g) => s + (g.allocatedAmount ?? 0), 0);
+        const unallocated = bal - allocated;
+        if (unallocated < 0) return true;
+        if (unallocated > 0 && poolGoals.some((g) => (g.allocatedAmount ?? 0) < g.targetAmount)) {
+          return true;
+        }
       }
     }
     return false;
-  }, [wsAccounts, wsGoals, wsTransactions]);
+  }, [wsAccounts, wsPockets, wsGoals, wsTransactions]);
 
   const savedThemeId = activeWorkspace?.themeId ?? 'editorial-obsidian';
   const activeTheme = useMemo(
@@ -626,6 +664,33 @@ export function App() {
     return newId;
   };
 
+  const handleAddPocket = (accountId: string, name: string, color?: string) => {
+    if (!activeWorkspaceId || !name.trim()) return;
+    const pocket: Pocket = {
+      id: uid('pkt'),
+      workspaceId: activeWorkspaceId,
+      accountId,
+      name: name.trim(),
+      color: color || '#0ea5e9',
+      archived: false,
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({
+      ...prev,
+      pockets: [...(prev.pockets ?? []), pocket],
+    }));
+    notify(`Pocket "${name.trim()}" ditambahkan`);
+  };
+
+  const handleDeletePocket = (pocketId: string) => {
+    setState((prev) => ({
+      ...prev,
+      pockets: (prev.pockets ?? []).filter((p) => p.id !== pocketId),
+      goals: prev.goals.map((g) => (g.pocketId === pocketId ? { ...g, pocketId: null } : g)),
+    }));
+    notify('Pocket dihapus');
+  };
+
   const handleAddTransaction = (data: {
     accountId: string;
     parentId: string | null;
@@ -637,6 +702,7 @@ export function App() {
     checklistEnabled: boolean;
     month: string;
     date: string | null;
+    pocketAllocations?: PocketAllocation[];
   }) => {
     if (!activeWorkspaceId) return;
     const nowIso = new Date().toISOString();
@@ -650,6 +716,10 @@ export function App() {
       type: data.type,
       amount: data.amount,
       notes: data.notes,
+      pocketAllocations:
+        data.pocketAllocations && data.pocketAllocations.length > 0
+          ? data.pocketAllocations
+          : undefined,
       checklistEnabled: true,
       status: 'draft',
       month: data.month,
@@ -769,6 +839,7 @@ export function App() {
       amount: number;
       categoryId?: string | null;
       notes?: string;
+      pocketAllocations?: PocketAllocation[];
     }
   ) => {
     const nowIso = new Date().toISOString();
@@ -807,6 +878,12 @@ export function App() {
               categoryId: patch.categoryId ?? null,
               amount: patch.amount,
               notes: patch.notes,
+              pocketAllocations:
+                patch.pocketAllocations !== undefined
+                  ? patch.pocketAllocations.length > 0
+                    ? patch.pocketAllocations
+                    : undefined
+                  : t.pocketAllocations,
               logs: [
                 ...t.logs,
                 {
@@ -1167,6 +1244,7 @@ export function App() {
             <OverviewGoalsCard
               goals={wsGoals}
               accounts={wsAccounts}
+              pockets={wsPockets}
               transactions={wsTransactions}
               quote={activeWorkspace?.goalQuote ?? ''}
               onUpdateQuote={(nextQuote) => {
@@ -1183,9 +1261,12 @@ export function App() {
             />
             <AccountsPanel
               accounts={wsAccounts}
+              pockets={wsPockets}
               transactions={wsTransactions}
               showArchived={showArchived}
               onAddAccount={handleAddAccount}
+              onAddPocket={handleAddPocket}
+              onDeletePocket={handleDeletePocket}
               onRenameAccount={(id, name, bank, initialBalance, iconId) => {
                 const nowIso = new Date().toISOString();
                 setState((p) => {
@@ -1309,6 +1390,7 @@ export function App() {
             selectedAccountId={selectedAccountId}
             onSelectAccount={setSelectedAccountId}
             transactions={wsTransactions}
+            pockets={wsPockets}
             billGroups={wsBillGroups}
             categories={wsCategories}
             showArchived={showArchived}
@@ -1344,13 +1426,12 @@ export function App() {
         {activeTab === 'goals' && (
           <GoalsPanel
             accounts={wsAccounts}
+            pockets={wsPockets}
             goals={wsGoals}
             transactions={wsTransactions}
             showArchived={showArchived}
             onAddGoal={(data) => {
               if (!activeWorkspaceId) return;
-              const acc = wsAccounts.find((a) => a.id === data.accountId);
-              const curBal = acc ? computeAccountBalance(acc, wsTransactions) : 0;
               setState((p) => ({
                 ...p,
                 goals: [
@@ -1359,6 +1440,7 @@ export function App() {
                     id: uid('goal'),
                     workspaceId: activeWorkspaceId,
                     accountId: data.accountId,
+                    pocketId: data.pocketId ?? null,
                     title: data.title,
                     targetAmount: data.targetAmount,
                     monthlyIncrementOverride: data.monthlyIncrementOverride,
@@ -1377,10 +1459,15 @@ export function App() {
                 goals: p.goals.map((g) => {
                   if (g.id !== id) return g;
                   const accountChanged = Boolean(patch.accountId && patch.accountId !== g.accountId);
+                  const pocketChanged =
+                    patch.pocketId !== undefined &&
+                    (patch.pocketId ?? null) !== (g.pocketId ?? null);
                   return {
                     ...g,
                     ...patch,
-                    ...(accountChanged ? { allocatedAmount: 0, highestReachedMilestone: 0 } : {}),
+                    ...(accountChanged || pocketChanged
+                      ? { allocatedAmount: 0, highestReachedMilestone: 0 }
+                      : {}),
                   };
                 }),
               }));

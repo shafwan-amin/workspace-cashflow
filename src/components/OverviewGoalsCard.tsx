@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { Pencil, Check, X, Trophy, Quote } from 'lucide-react';
-import { Account, Goal, Transaction } from '../types';
+import { Account, Goal, Pocket, Transaction } from '../types';
 import { BankLogo } from './BankIconPicker';
 import {
-  computeAccountBalance,
+  MAIN_POCKET_ID,
   computeGoalMilestones,
   computeHistoricalMonthlyIncrement,
   formatIDR,
@@ -12,6 +12,7 @@ import {
 interface Props {
   goals: Goal[];
   accounts: Account[];
+  pockets: Pocket[];
   transactions: Transaction[];
   quote: string;
   onUpdateQuote: (nextQuote: string) => void;
@@ -23,6 +24,7 @@ const DEFAULT_QUOTE = 'Alhamdulillah ya Allah atas kenikmatan ini';
 export const OverviewGoalsCard: React.FC<Props> = ({
   goals,
   accounts,
+  pockets,
   transactions,
   quote,
   onUpdateQuote,
@@ -146,10 +148,18 @@ export const OverviewGoalsCard: React.FC<Props> = ({
                     </span>
                   </div>
                   {acc && (
-                    <div className="font-mono-tech text-[10px] text-[#737373] mt-0.5 flex items-center gap-1.5">
+                    <div className="font-mono-tech text-[10px] text-[#737373] mt-0.5 flex items-center gap-1.5 flex-wrap">
                       <BankLogo iconId={acc.iconId} accentColor={acc.accentColor} size="sm" />
                       <span>
-                        {acc.name} • EXP {formatIDR(allocated)} / {formatIDR(goal.targetAmount)}
+                        {acc.name}
+                        {goal.pocketId
+                          ? ` (${
+                              goal.pocketId === MAIN_POCKET_ID
+                                ? 'Pocket Utama'
+                                : pockets.find((p) => p.id === goal.pocketId)?.name ?? 'Pocket'
+                            })`
+                          : ''}{' '}
+                        • EXP {formatIDR(allocated)} / {formatIDR(goal.targetAmount)}
                       </span>
                     </div>
                   )}

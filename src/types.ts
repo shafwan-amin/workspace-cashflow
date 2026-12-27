@@ -63,6 +63,21 @@ export interface Category {
   createdAt: string;
 }
 
+export interface Pocket {
+  id: string;
+  workspaceId: string;
+  accountId: string;
+  name: string;
+  color: string;
+  archived: boolean;
+  createdAt: string;
+}
+
+export interface PocketAllocation {
+  pocketId: string; // '__main__' for main account pocket, or Pocket.id
+  amount: number;
+}
+
 export interface Transaction {
   id: string;
   workspaceId: string;
@@ -84,6 +99,7 @@ export interface Transaction {
   billGroupId?: string;
   billItemId?: string;
   isAdminFee?: boolean;
+  pocketAllocations?: PocketAllocation[];
   archived: boolean;
   logs: TransactionLog[];
   createdAt: string;
@@ -93,6 +109,8 @@ export interface Goal {
   id: string;
   workspaceId: string;
   accountId: string;
+  /** Optional pocket link; when set, EXP pool & level-ups track that pocket's balance */
+  pocketId?: string | null;
   title: string;
   targetAmount: number;
   /** Optional manual monthly increment; if omitted, auto-computed from historical net inflow */
@@ -163,4 +181,5 @@ export interface AppState {
   templates: TransactionTemplate[];
   billGroups: BillGroup[];
   categories?: Category[];
+  pockets?: Pocket[];
 }

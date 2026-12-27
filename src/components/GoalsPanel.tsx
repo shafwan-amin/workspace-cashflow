@@ -14,25 +14,29 @@ import {
   Zap,
   Minus,
 } from 'lucide-react';
-import { Account, Goal, Transaction } from '../types';
+import { Account, Goal, Pocket, Transaction } from '../types';
 import { SearchableSelect } from './SearchableSelect';
 import { BankLogo } from './BankIconPicker';
 import { NominalInput } from './NominalInput';
 import {
+  MAIN_POCKET_ID,
   computeAccountBalance,
   computeGoalMilestones,
   computeHistoricalMonthlyIncrement,
+  computePocketBalance,
   formatCompactIDR,
   formatIDR,
 } from '../utils/format';
 
 interface Props {
   accounts: Account[];
+  pockets: Pocket[];
   goals: Goal[];
   transactions: Transaction[];
   showArchived: boolean;
   onAddGoal: (data: {
     accountId: string;
+    pocketId?: string | null;
     title: string;
     targetAmount: number;
     monthlyIncrementOverride?: number;
@@ -41,6 +45,7 @@ interface Props {
     id: string,
     patch: {
       accountId?: string;
+      pocketId?: string | null;
       title: string;
       targetAmount: number;
       monthlyIncrementOverride?: number;
@@ -53,6 +58,7 @@ interface Props {
 
 export const GoalsPanel: React.FC<Props> = ({
   accounts,
+  pockets,
   goals,
   transactions,
   showArchived,
@@ -64,12 +70,14 @@ export const GoalsPanel: React.FC<Props> = ({
 }) => {
   const [modalOpen, setModalOpen] = useState(false);
   const [accountId, setAccountId] = useState('');
+  const [pocketId, setPocketId] = useState<string>('');
   const [title, setTitle] = useState('');
   const [targetAmount, setTargetAmount] = useState('');
   const [monthlyOverride, setMonthlyOverride] = useState('');
 
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
   const [editAccountId, setEditAccountId] = useState('');
+  const [editPocketId, setEditPocketId] = useState<string>('');
   const [editTitle, setEditTitle] = useState('');
   const [editTarget, setEditTarget] = useState('');
   const [editOverride, setEditOverride] = useState('');
@@ -144,22 +152,55 @@ export const GoalsPanel: React.FC<Props> = ({
   const activeGoalsAll = goals.filter((g) => !g.archived);
   const visibleGoals = goals.filter((g) => g.archived === showArchived);
 
-  // Per-account EXP summary (accountBalance vs totalAllocated)
+  const getPoolKey = (g: Pick<Goal, 'accountId' | 'pocketId'>) =>
+    g.pocketId ? `${g.accountId}::${g.pocketId}` : g.accountId;
+
+  const getPocketLabel = (pId?: string | null) => {
+    if (!pId) return null;
+    if (pId === MAIN_POCKET_ID) return 'Pocket Utama';
+    return pockets.find((p) => p.id === pId)?.name ?? 'Pocket';
+  };
+
+  // Per-pool EXP summary (account or specific pocket vs totalAllocated)
   const accountExpMap = new Map<
     string,
-    { accountBalance: number; totalAllocated: number; unallocated: number; accGoals: Goal[] }
+    {
+      account: Account;
+      pocketId: string | null;
+      pocketLabel: string | null;
+      accountBalance: number;
+      totalAllocated: number;
+      unallocated: number;
+      accGoals: Goal[];
+    }
   >();
   for (const acc of activeAccounts) {
     const accGoals = activeGoalsAll.filter((g) => g.accountId === acc.id);
     if (accGoals.length === 0) continue;
-    const accountBalance = computeAccountBalance(acc, transactions);
-    const totalAllocated = accGoals.reduce((s, g) => s + (g.allocatedAmount ?? 0), 0);
-    accountExpMap.set(acc.id, {
-      accountBalance,
-      totalAllocated,
-      unallocated: accountBalance - totalAllocated,
-      accGoals,
-    });
+    const accPockets = pockets.filter((p) => p.accountId === acc.id && !p.archived);
+    const byPool = new Map<string, Goal[]>();
+    for (const g of accGoals) {
+      const k = getPoolKey(g);
+      const list = byPool.get(k) ?? [];
+      list.push(g);
+      byPool.set(k, list);
+    }
+    for (const [poolKey, poolGoals] of byPool.entries()) {
+      const pId = poolGoals[0]?.pocketId ?? null;
+      const poolBalance = pId
+        ? computePocketBalance(pId, acc, transactions, accPockets)
+        : computeAccountBalance(acc, transactions);
+      const totalAllocated = poolGoals.reduce((s, g) => s + (g.allocatedAmount ?? 0), 0);
+      accountExpMap.set(poolKey, {
+        account: acc,
+        pocketId: pId,
+        pocketLabel: getPocketLabel(pId),
+        accountBalance: poolBalance,
+        totalAllocated,
+        unallocated: poolBalance - totalAllocated,
+        accGoals: poolGoals,
+      });
+    }
   }
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -168,10 +209,12 @@ export const GoalsPanel: React.FC<Props> = ({
     if (!chosenAccount || !title.trim() || !Number(targetAmount)) return;
     onAddGoal({
       accountId: chosenAccount,
+      pocketId: pocketId || null,
       title: title.trim(),
       targetAmount: Number(targetAmount),
       monthlyIncrementOverride: monthlyOverride ? Number(monthlyOverride) : undefined,
     });
+    setPocketId('');
     setTitle('');
     setTargetAmount('');
     setMonthlyOverride('');
@@ -204,9 +247,8 @@ export const GoalsPanel: React.FC<Props> = ({
 
       {!showArchived && accountExpMap.size > 0 && (
         <div className="space-y-3">
-          {Array.from(accountExpMap.entries()).map(([accId, info]) => {
-            const acc = activeAccounts.find((a) => a.id === accId);
-            if (!acc) return null;
+          {Array.from(accountExpMap.entries()).map(([poolKey, info]) => {
+            const acc = info.account;
             const hasNonMaxGoal = info.accGoals.some(
               (g) => (g.allocatedAmount ?? 0) < g.targetAmount
             );
@@ -223,7 +265,7 @@ export const GoalsPanel: React.FC<Props> = ({
 
             return (
               <div
-                key={accId}
+                key={poolKey}
                 className={`border p-4 space-y-3 ${
                   isMinus
                     ? 'border-red-400 bg-red-50'
@@ -236,10 +278,14 @@ export const GoalsPanel: React.FC<Props> = ({
                   <div>
                     <div className="font-mono-tech text-[10px] uppercase opacity-75 flex items-center gap-1.5">
                       <BankLogo iconId={acc.iconId} accentColor={acc.accentColor} size="sm" />
-                      <span>EXP POOL // {acc.name}</span>
+                      <span>
+                        EXP POOL // {acc.name}
+                        {info.pocketLabel ? ` · ${info.pocketLabel}` : ''}
+                      </span>
                     </div>
                     <div className="font-mono-tech text-xs mt-0.5 opacity-85">
-                      Saldo Rekening: {formatIDR(info.accountBalance)} • Dialokasikan:{' '}
+                      {info.pocketLabel ? 'Saldo Pocket' : 'Saldo Rekening'}:{' '}
+                      {formatIDR(info.accountBalance)} • Dialokasikan:{' '}
                       {formatIDR(info.totalAllocated)}
                     </div>
                   </div>
@@ -343,7 +389,8 @@ export const GoalsPanel: React.FC<Props> = ({
             const acc = accounts.find((a) => a.id === goal.accountId);
             if (!acc) return null;
 
-            const accExp = accountExpMap.get(acc.id);
+            const accExp = accountExpMap.get(getPoolKey(goal));
+            const pocketLabel = getPocketLabel(goal.pocketId);
             const unallocated = accExp?.unallocated ?? 0;
             const allocated = goal.allocatedAmount ?? 0;
             const remainingToTarget = Math.max(0, goal.targetAmount - allocated);
@@ -388,7 +435,10 @@ export const GoalsPanel: React.FC<Props> = ({
                       </span>
                       <span className="font-mono-tech text-[10px] text-[#737373] uppercase inline-flex items-center gap-1.5">
                         <BankLogo iconId={acc.iconId} accentColor={acc.accentColor} size="sm" />
-                        <span>{acc.name}</span>
+                        <span>
+                          {acc.name}
+                          {pocketLabel ? ` · ${pocketLabel}` : ''}
+                        </span>
                       </span>
                     </div>
                     <h3 className="text-base sm:text-lg font-medium">{goal.title}</h3>
@@ -400,6 +450,7 @@ export const GoalsPanel: React.FC<Props> = ({
                         onClick={() => {
                           setEditingGoal(goal);
                           setEditAccountId(goal.accountId);
+                          setEditPocketId(goal.pocketId ?? '');
                           setEditTitle(goal.title);
                           setEditTarget(String(goal.targetAmount));
                           setEditOverride(
@@ -694,6 +745,7 @@ export const GoalsPanel: React.FC<Props> = ({
                 if (!editTitle.trim() || !Number(editTarget)) return;
                 onUpdateGoal(editingGoal.id, {
                   accountId: editAccountId || editingGoal.accountId,
+                  pocketId: editPocketId || null,
                   title: editTitle.trim(),
                   targetAmount: Number(editTarget),
                   monthlyIncrementOverride: editOverride ? Number(editOverride) : undefined,
@@ -708,7 +760,10 @@ export const GoalsPanel: React.FC<Props> = ({
                 </label>
                 <SearchableSelect
                   value={editAccountId}
-                  onChange={setEditAccountId}
+                  onChange={(val) => {
+                    setEditAccountId(val);
+                    setEditPocketId('');
+                  }}
                   placeholder="Cari atau pilih rekening..."
                   options={activeAccounts.map((a) => ({
                     value: a.id,
@@ -716,12 +771,40 @@ export const GoalsPanel: React.FC<Props> = ({
                     color: a.accentColor,
                   }))}
                 />
-                {editAccountId && editingGoal.accountId !== editAccountId && (
-                  <p className="text-[11px] text-amber-700 mt-1">
-                    Mengganti rekening akan mereset semua milestone goal ini ke awal.
-                  </p>
-                )}
               </div>
+              {(() => {
+                const targetAccId = editAccountId || editingGoal.accountId;
+                const accPockets = pockets.filter(
+                  (p) => p.accountId === targetAccId && !p.archived
+                );
+                if (accPockets.length === 0) return null;
+                return (
+                  <div>
+                    <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                      Target Link (Rekening / Pocket)
+                    </label>
+                    <select
+                      value={editPocketId}
+                      onChange={(e) => setEditPocketId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] bg-white focus:border-[#0A0A0A] focus:outline-none"
+                    >
+                      <option value="">Seluruh Rekening</option>
+                      <option value={MAIN_POCKET_ID}>Pocket Utama</option>
+                      {accPockets.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          Pocket: {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })()}
+              {((editAccountId && editingGoal.accountId !== editAccountId) ||
+                (editPocketId || null) !== (editingGoal.pocketId ?? null)) && (
+                <p className="text-[11px] text-amber-700">
+                  Mengganti rekening atau pocket akan mereset semua milestone goal ini ke awal.
+                </p>
+              )}
               <div>
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
                   Nama Goal
@@ -789,7 +872,10 @@ export const GoalsPanel: React.FC<Props> = ({
                 </label>
                 <SearchableSelect
                   value={accountId}
-                  onChange={(val) => setAccountId(val)}
+                  onChange={(val) => {
+                    setAccountId(val);
+                    setPocketId('');
+                  }}
                   placeholder="Cari atau pilih rekening..."
                   options={activeAccounts.map((a) => ({
                     value: a.id,
@@ -798,6 +884,34 @@ export const GoalsPanel: React.FC<Props> = ({
                   }))}
                 />
               </div>
+
+              {(() => {
+                const chosenAccId = accountId || activeAccounts[0]?.id;
+                const accPockets = pockets.filter(
+                  (p) => p.accountId === chosenAccId && !p.archived
+                );
+                if (accPockets.length === 0) return null;
+                return (
+                  <div>
+                    <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">
+                      Target Link (Rekening / Pocket)
+                    </label>
+                    <select
+                      value={pocketId}
+                      onChange={(e) => setPocketId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm border border-[#E5E5E5] bg-white focus:border-[#0A0A0A] focus:outline-none"
+                    >
+                      <option value="">Seluruh Rekening</option>
+                      <option value={MAIN_POCKET_ID}>Pocket Utama</option>
+                      {accPockets.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          Pocket: {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="block font-mono-tech text-[10px] uppercase text-[#737373] mb-1">

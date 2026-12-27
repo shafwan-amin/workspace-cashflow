@@ -1,4 +1,6 @@
-import { Account, ComputedMilestone, Goal, Transaction } from '../types';
+import { Account, ComputedMilestone, Goal, Pocket, Transaction } from '../types';
+
+export const MAIN_POCKET_ID = '__main__';
 
 export function uid(prefix = 'id'): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36)}`;
@@ -73,6 +75,42 @@ export function computeAccountBalance(account: Account, transactions: Transactio
   };
 
   return account.initialBalance + sumDone(null);
+}
+
+/**
+ * Compute Done balance for a specific pocket inside an account.
+ * For custom pockets, sums pocketAllocations across Done transactions (recursive into Done sub-txs).
+ * For MAIN_POCKET_ID ('__main__'), returns account Done balance minus all custom pocket balances.
+ */
+export function computePocketBalance(
+  pocketId: string,
+  account: Account,
+  transactions: Transaction[],
+  accountPockets: Pocket[]
+): number {
+  const active = transactions.filter((t) => t.accountId === account.id && !t.archived);
+
+  const sumPocketDone = (targetPocketId: string, parentId: string | null): number => {
+    const children = active.filter((t) => t.parentId === parentId);
+    return children.reduce((acc, tx) => {
+      if (tx.status === 'done') {
+        const alloc = tx.pocketAllocations?.find((a) => a.pocketId === targetPocketId);
+        if (!alloc) return acc;
+        return tx.type === 'in' ? acc + alloc.amount : acc - alloc.amount;
+      }
+      return acc + sumPocketDone(targetPocketId, tx.id);
+    }, 0);
+  };
+
+  if (pocketId !== MAIN_POCKET_ID) {
+    return sumPocketDone(pocketId, null);
+  }
+
+  const totalAccountBal = computeAccountBalance(account, transactions);
+  const customSum = accountPockets
+    .filter((p) => !p.archived && p.accountId === account.id)
+    .reduce((s, p) => s + sumPocketDone(p.id, null), 0);
+  return totalAccountBal - customSum;
 }
 
 /**
